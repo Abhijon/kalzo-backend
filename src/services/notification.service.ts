@@ -103,35 +103,19 @@ export async function notifyUser(input: NotifyInput) {
       devices.map(async (d) => {
         try {
           console.log("[fcm] sending to", d.platform, `${d.token.slice(0, 12)}…`);
-          const isWeb = d.platform === "web";
-          // Web: pure data (+ fcmOptions.link). SW shows background toasts;
-          // focused tab uses onMessage. Avoid webpush.notification so Chrome
-          // doesn't swallow the message when the tab is focused after a click.
-          // Native: keep top-level notification for system tray.
-          const messageId = await messaging.send(
-            isWeb
-              ? {
-                  token: d.token,
-                  data,
-                  webpush: {
-                    fcmOptions: { link: absoluteLink },
-                    headers: {
-                      Urgency: "high",
-                    },
-                  },
-                }
-              : {
-                  token: d.token,
-                  notification: {
-                    title: input.title,
-                    body: input.body,
-                  },
-                  data,
-                  webpush: {
-                    fcmOptions: { link: absoluteLink },
-                  },
-                },
-          );
+          // Website only (desktop + Android/iOS Chrome). Always use webpush
+          // data messages — mobile Chrome was wrongly tagged android/ios before
+          // and got a native payload that never shows in the browser.
+          const messageId = await messaging.send({
+            token: d.token,
+            data,
+            webpush: {
+              fcmOptions: { link: absoluteLink },
+              headers: {
+                Urgency: "high",
+              },
+            },
+          });
           sent += 1;
           console.log("[fcm] SENT ok messageId=", messageId);
         } catch (err: unknown) {
