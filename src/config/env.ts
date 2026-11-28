@@ -69,6 +69,21 @@ const schema = z
       (value) => (value === "" ? undefined : value),
       z.string().min(1).optional(),
     ),
+    // Firebase Admin — optional until push is enabled
+    // Path to service-account JSON, or inline JSON string
+    FIREBASE_SERVICE_ACCOUNT_PATH: z.preprocess(
+      (value) => (value === "" ? undefined : value),
+      z.string().min(1).optional(),
+    ),
+    FIREBASE_SERVICE_ACCOUNT_JSON: z.preprocess(
+      (value) => (value === "" ? undefined : value),
+      z.string().min(1).optional(),
+    ),
+    // Used for absolute FCM click links (defaults to first CORS_ORIGIN)
+    FRONTEND_URL: z.preprocess(
+      (value) => (value === "" ? undefined : value),
+      z.string().url().optional(),
+    ),
   })
   .refine((e) => !e.STATIC_OTP_ENABLED || e.STATIC_OTP, {
     message: "STATIC_OTP is required when STATIC_OTP_ENABLED=true",

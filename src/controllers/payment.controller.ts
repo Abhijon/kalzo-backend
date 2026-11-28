@@ -1,5 +1,6 @@
 import type { Request, Response } from "express";
 import { z } from "zod";
+import * as bookingNotify from "../services/bookingNotify.service";
 import * as paymentService from "../services/payment.service";
 import { ApiError } from "../utils/apiError";
 import { toBookingDto } from "../utils/bookingResponse";
@@ -91,6 +92,11 @@ export async function verifyPayment(req: Request, res: Response) {
     paymentId: parsed.data.razorpay_payment_id,
     signature: parsed.data.razorpay_signature,
   });
+
+  // First successful pay → artist sees the invitation (push + inbox).
+  if (!result.alreadyPaid) {
+    void bookingNotify.notifyArtistBookingPaid(bookingId);
+  }
 
   sendSuccess(res, {
     message: result.alreadyPaid
