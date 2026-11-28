@@ -6,6 +6,7 @@ import availabilityRoutes from "./availability/availability.routes";
 import bookingRoutes from "./booking/booking.routes";
 import catalogRoutes from "./catalog/catalog.routes";
 import customerRoutes from "./customer/customer.routes";
+import favoriteRoutes from "./favorite/favorite.routes";
 import kycRoutes from "./kyc/kyc.routes";
 import mediaRoutes from "./media/media.routes";
 import paymentRoutes from "./payment/payment.routes";
@@ -15,6 +16,7 @@ const router = Router();
 
 router.use("/", authRoutes);
 router.use("/", customerRoutes);
+router.use("/", favoriteRoutes);
 router.use("/", artistRoutes);
 router.use("/", availabilityRoutes);
 router.use("/", bookingRoutes);

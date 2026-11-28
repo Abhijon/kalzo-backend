@@ -3,7 +3,7 @@ import { Router } from "express";
 import type { ZodType } from "zod";
 import { z } from "zod";
 import * as artistController from "../../controllers/artist.controller";
-import { authenticate, authorize } from "../../middleware/common.middleware";
+import { authenticate, authorize, optionalAuthenticate } from "../../middleware/common.middleware";
 import { uploadArtistProfile } from "../../middleware/multer.middleware";
 import { ApiError } from "../../utils/apiError";
 import { ROLES } from "../../utils/roles";
@@ -298,7 +298,7 @@ router.patch("/artist/profile", ...artistOnly, artistController.updateProfile);
  *       400:
  *         description: Invalid date/weekday/tier filter
  */
-router.get("/artists/verified", artistController.listVerifiedArtists);
+router.get("/artists/verified", optionalAuthenticate, artistController.listVerifiedArtists);
 
 /**
  * @swagger
@@ -320,6 +320,6 @@ router.get("/artists/verified", artistController.listVerifiedArtists);
  *       404:
  *         description: Artist not found or not verified
  */
-router.get("/artists/:id", validateParams(artistIdParam), artistController.getArtistById);
+router.get("/artists/:id", optionalAuthenticate, validateParams(artistIdParam), artistController.getArtistById);
 
 export default router;
