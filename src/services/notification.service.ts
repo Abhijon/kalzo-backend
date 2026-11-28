@@ -1,0 +1,164 @@
+import { env } from "../config/env";
+import { getFirebaseMessaging } from "../lib/firebase";
+import * as deviceService from "./device.service";
+
+export type PushKind = "booking" | "payment" | "rating" | "meeting" | "chat" | "system";
+
+export type NotifyInput = {
+  userId: string;
+  kind: PushKind;
+  title: string;
+  body: string;
+  bookingId?: string | null;
+  data?: Record<string, string>;
+};
+
+function frontendOrigin(): string {
+  const fromEnv = env.FRONTEND_URL?.replace(/\/$/, "");
+  if (fromEnv) return fromEnv;
+  const first = String(env.CORS_ORIGIN || "")
+    .split(",")
+    .map((s) => s.trim())
+    .find(Boolean);
+  return (first || "http://localhost:8081").replace(/\/$/, "");
+}
+
+/** Relative deep link inside the Kalzo web app. */
+export function pushPathFor(input: {
+  audience?: string;
+  bookingId?: string | null;
+}): string {
+  const bookingId = input.bookingId?.trim() || "";
+  const audience = (input.audience || "").toLowerCase();
+  if (audience === "artist") {
+    return bookingId ? `/artist/bookings/${bookingId}` : "/artist";
+  }
+  if (audience === "customer") {
+    return bookingId ? `/bookings/${bookingId}` : "/account";
+  }
+  if (bookingId) return `/bookings/${bookingId}`;
+  return "/";
+}
+
+/**
+ * Send FCM push to all of the user's registered devices.
+ * No in-app inbox — push only. Never throws (booking/payment must not fail).
+ */
+export async function notifyUser(input: NotifyInput) {
+  console.log("[fcm] notifyUser called", {
+    userId: input.userId,
+    kind: input.kind,
+    title: input.title,
+    bookingId: input.bookingId ?? null,
+    audience: input.data?.audience ?? null,
+  });
+
+  try {
+    const messaging = getFirebaseMessaging();
+    if (!messaging) {
+      console.warn("[fcm] SKIPPED — Firebase Admin not configured");
+      return { sent: 0, skipped: true as const };
+    }
+
+    const devices = await deviceService.listTokensForUser(input.userId);
+    console.log(
+      `[fcm] devices for user ${input.userId}: count=${devices.length}`,
+      devices.map((d) => ({
+        platform: d.platform,
+        tokenPreview: `${d.token.slice(0, 12)}…${d.token.slice(-6)}`,
+      })),
+    );
+
+    if (!devices.length) {
+      console.warn(
+        `[fcm] NO TOKENS for user ${input.userId} — they must login on that browser and get POST /devices 200`,
+      );
+      return { sent: 0, skipped: false as const };
+    }
+
+    const path = pushPathFor({
+      audience: input.data?.audience,
+      bookingId: input.bookingId,
+    });
+    const absoluteLink = `${frontendOrigin()}${path}`;
+
+    const data: Record<string, string> = {
+      type: input.kind,
+      title: input.title,
+      body: input.body,
+      url: path,
+      path,
+      // Relative for SPA; absolute as fallback when SW/browser only keep `link`
+      link: absoluteLink,
+      ...(input.bookingId ? { bookingId: input.bookingId } : {}),
+      ...(input.data ?? {}),
+    };
+
+    console.log("[fcm] deep link", { path, absoluteLink });
+
+    const invalid: string[] = [];
+    let sent = 0;
+
+    await Promise.all(
+      devices.map(async (d) => {
+        try {
+          console.log("[fcm] sending to", d.platform, `${d.token.slice(0, 12)}…`);
+          const isWeb = d.platform === "web";
+          // Web: pure data (+ fcmOptions.link). SW shows background toasts;
+          // focused tab uses onMessage. Avoid webpush.notification so Chrome
+          // doesn't swallow the message when the tab is focused after a click.
+          // Native: keep top-level notification for system tray.
+          const messageId = await messaging.send(
+            isWeb
+              ? {
+                  token: d.token,
+                  data,
+                  webpush: {
+                    fcmOptions: { link: absoluteLink },
+                    headers: {
+                      Urgency: "high",
+                    },
+                  },
+                }
+              : {
+                  token: d.token,
+                  notification: {
+                    title: input.title,
+                    body: input.body,
+                  },
+                  data,
+                  webpush: {
+                    fcmOptions: { link: absoluteLink },
+                  },
+                },
+          );
+          sent += 1;
+          console.log("[fcm] SENT ok messageId=", messageId);
+        } catch (err: unknown) {
+          const code =
+            (err as { code?: string })?.code ??
+            (err as { errorInfo?: { code?: string } })?.errorInfo?.code;
+          const message = err instanceof Error ? err.message : String(err);
+          console.warn("[fcm] SEND FAILED", { code, message, platform: d.platform });
+          if (
+            code === "messaging/registration-token-not-registered" ||
+            code === "messaging/invalid-registration-token"
+          ) {
+            invalid.push(d.token);
+          }
+        }
+      }),
+    );
+
+    if (invalid.length) {
+      console.warn(`[fcm] deleting ${invalid.length} invalid token(s)`);
+      await deviceService.deleteTokens(invalid);
+    }
+
+    console.log(`[fcm] notifyUser done sent=${sent} invalid=${invalid.length}`);
+    return { sent, skipped: false as const };
+  } catch (err) {
+    console.warn("[fcm] notifyUser crashed", err);
+    return null;
+  }
+}

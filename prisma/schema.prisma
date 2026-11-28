@@ -25,12 +25,33 @@ model User {
   customerProfile CustomerProfile?
   artistProfile   ArtistProfile?
   bookings        Booking[]
+  deviceTokens    DeviceToken[]
   favorites       CustomerFavorite[]
   createdAt       DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt       DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   @@index([roleId])
   @@map("users")
+}
+
+enum DevicePlatform {
+  web
+  android
+  ios
+}
+
+/// FCM registration tokens — one row per device; upserted by token.
+model DeviceToken {
+  id        String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId    String         @map("user_id") @db.Uuid
+  user      User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  token     String         @unique
+  platform  DevicePlatform @default(web)
+  createdAt DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@index([userId])
+  @@map("device_tokens")
 }
 
 model CustomerProfile {

@@ -11,6 +11,7 @@ import kycRoutes from "./kyc/kyc.routes";
 import mediaRoutes from "./media/media.routes";
 import paymentRoutes from "./payment/payment.routes";
 import reviewRoutes from "./review/review.routes";
+import notificationRoutes from "./notification/notification.routes";
 
 const router = Router();
 
@@ -22,6 +23,7 @@ router.use("/", availabilityRoutes);
 router.use("/", bookingRoutes);
 router.use("/", paymentRoutes);
 router.use("/", reviewRoutes);
+router.use("/", notificationRoutes);
 router.use("/", catalogRoutes);
 router.use("/", kycRoutes);
 router.use("/", adminRoutes);
