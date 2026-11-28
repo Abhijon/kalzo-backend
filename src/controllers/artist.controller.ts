@@ -3,6 +3,7 @@ import { z } from "zod";
 import * as artistService from "../services/artist.service";
 import * as authService from "../services/auth.service";
 import * as availabilityService from "../services/availability.service";
+import * as favoriteService from "../services/favorite.service";
 import * as mediaService from "../services/media.service";
 import * as roleService from "../services/role.service";
 import { toFlatArtist, toPublicArtist, toPublicArtistDetail } from "../utils/artistResponse";
@@ -300,8 +301,22 @@ export async function listVerifiedArtists(req: Request, res: Response) {
     weekday: weekday ?? undefined,
   });
 
+  let favoriteSet = new Set<string>();
+  if (req.user?.id) {
+    try {
+      const favIds = await favoriteService.getFavoriteArtistIds(req.user.id);
+      favoriteSet = new Set(favIds);
+    } catch {}
+  }
+
   sendSuccess(res, {
-    artists: artists.map(toPublicArtist),
+    artists: artists.map((a) => {
+      const pub = toPublicArtist(a);
+      return {
+        ...pub,
+        isFavorited: favoriteSet.has(a.id),
+      };
+    }),
     pagination: paginationMeta(totalCount, q),
   });
 }
@@ -313,7 +328,20 @@ export async function getArtistById(req: Request, res: Response) {
     throw new ApiError(404, "Artist not found");
   }
 
-  sendSuccess(res, { artist: toPublicArtistDetail(artist) });
+  let isFavorited = false;
+  if (req.user?.id) {
+    try {
+      const favIds = await favoriteService.getFavoriteArtistIds(req.user.id);
+      isFavorited = favIds.includes(artist.id);
+    } catch {}
+  }
+
+  sendSuccess(res, {
+    artist: {
+      ...toPublicArtistDetail(artist),
+      isFavorited,
+    },
+  });
 }
 
 /**
