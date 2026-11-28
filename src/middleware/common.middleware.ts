@@ -27,6 +27,21 @@ export function authenticate(req: Request, _res: Response, next: NextFunction) {
   next();
 }
 
+export function optionalAuthenticate(req: Request, _res: Response, next: NextFunction) {
+  const header = req.headers.authorization;
+  if (!header?.startsWith("Bearer ")) {
+    return next();
+  }
+
+  try {
+    const payload = verifyToken(header.slice("Bearer ".length));
+    req.user = { id: payload.id, email: payload.email, role: payload.role };
+  } catch {
+    // Ignore invalid or expired token on optional auth routes
+  }
+  next();
+}
+
 // The role is re-read from the roles table so promotions and demotions apply without a new token.
 export function authorize(...roles: RoleName[]) {
   return async (req: Request, _res: Response, next: NextFunction) => {
