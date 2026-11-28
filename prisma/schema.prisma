@@ -25,6 +25,7 @@ model User {
   customerProfile CustomerProfile?
   artistProfile   ArtistProfile?
   bookings        Booking[]
+  favorites       CustomerFavorite[]
   createdAt       DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt       DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -122,6 +123,7 @@ model ArtistProfile {
   availabilityWeekdays ArtistAvailabilityWeekday[]
   bookings             Booking[]
   reviews              ArtistReview[]
+  favoritedBy          CustomerFavorite[]
 
   createdAt          DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt          DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
@@ -258,4 +260,19 @@ model ArtistReview {
   @@index([artistProfileId, createdAt])
   @@index([customerUserId])
   @@map("artist_reviews")
+}
+
+/// Patron favorites / saved artists collection.
+model CustomerFavorite {
+  id              String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId          String        @map("user_id") @db.Uuid
+  user            User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  artistProfileId String        @map("artist_profile_id") @db.Uuid
+  artistProfile   ArtistProfile @relation(fields: [artistProfileId], references: [id], onDelete: Cascade)
+  createdAt       DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([userId, artistProfileId])
+  @@index([userId])
+  @@index([artistProfileId])
+  @@map("customer_favorites")
 }
