@@ -1,6 +1,7 @@
 import type { Request, Response } from "express";
 import * as artistService from "../services/artist.service";
 import * as availabilityService from "../services/availability.service";
+import * as bookingNotify from "../services/bookingNotify.service";
 import * as bookingService from "../services/booking.service";
 import * as mediaService from "../services/media.service";
 import { ApiError } from "../utils/apiError";
@@ -197,6 +198,9 @@ export async function updateBookingStatus(req: Request, res: Response) {
   }
 
   const updated = await bookingService.updateBookingStatus(booking.id, status);
+
+  void bookingNotify.notifyCustomerBookingStatus({ bookingId: booking.id, status });
+
   sendSuccess(res, {
     message: `Booking ${status.replace(/_/g, " ")}.`,
     booking: toBookingDto(updated, "artist"),
@@ -234,6 +238,12 @@ export async function verifyArrivalCode(req: Request, res: Response) {
     status: BOOKING_STATUS.ARRIVAL_CONFIRMED,
     arrivalAttempts: 0,
   });
+
+  void bookingNotify.notifyCustomerBookingStatus({
+    bookingId: booking.id,
+    status: BOOKING_STATUS.ARRIVAL_CONFIRMED,
+  });
+
   sendSuccess(res, {
     message: "Arrival confirmed. Record your venue check-in video next.",
     booking: toBookingDto(updated, "artist"),
@@ -256,6 +266,12 @@ export async function submitVenueVideo(req: Request, res: Response) {
     venueVideoPath: safe,
     status: BOOKING_STATUS.PERFORMING,
   });
+
+  void bookingNotify.notifyCustomerBookingStatus({
+    bookingId: booking.id,
+    status: BOOKING_STATUS.PERFORMING,
+  });
+
   sendSuccess(res, {
     message: "Venue video saved. Enjoy the performance — ask for the closing OTP when done.",
     booking: toBookingDto(updated, "artist"),
@@ -294,6 +310,12 @@ export async function verifyClosingCode(req: Request, res: Response) {
     closingAttempts: 0,
     payoutStatus: "setup_required",
   });
+
+  void bookingNotify.notifyCustomerBookingStatus({
+    bookingId: booking.id,
+    status: BOOKING_STATUS.COMPLETED,
+  });
+
   sendSuccess(res, {
     message: "Show completed. Payment is queued for admin release — not yet paid to your bank.",
     booking: toBookingDto(updated, "artist"),
