@@ -4,7 +4,15 @@ export const UPLOAD_PART_SIZE = 5 * 1024 * 1024;
 /** Presigned URL lifetime (seconds). Frontend re-requests on expiry. */
 export const UPLOAD_URL_EXPIRES_IN = 900;
 
-export const UPLOAD_PURPOSES = ["photo", "artPhoto", "faceVideo", "reel", "venueVideo"] as const;
+export const UPLOAD_PURPOSES = [
+  "photo",
+  "artPhoto",
+  "faceVideo",
+  "reel",
+  "venueVideo",
+  "chatImage",
+  "chatVideo",
+] as const;
 export type UploadPurpose = (typeof UPLOAD_PURPOSES)[number];
 
 const IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
@@ -21,7 +29,9 @@ export function normalizeContentType(raw: string): string {
 
 export function isAllowedUploadContentType(purpose: UploadPurpose, contentType: string): boolean {
   const mime = normalizeContentType(contentType);
-  if (purpose === "photo" || purpose === "artPhoto") return IMAGE_TYPES.has(mime);
+  if (purpose === "photo" || purpose === "artPhoto" || purpose === "chatImage") {
+    return IMAGE_TYPES.has(mime);
+  }
   return VIDEO_TYPES.has(mime);
 }
 

@@ -60,11 +60,19 @@ function keyPrefix(): string {
   return env.S3_KEY_PREFIX.replace(/^\/+|\/+$/g, "");
 }
 
+function keyPrefixForPurpose(purpose: UploadPurpose): string {
+  if (purpose === "chatImage" || purpose === "chatVideo") return "chat-images";
+  return keyPrefix();
+}
+
 /** Keys must live under {prefix}/{userId}/… */
 export function assertOwnedMediaKey(userId: string, key: string): string {
   const safe = normalizeObjectKey(key);
-  const expected = `${keyPrefix()}/${userId}/`;
-  if (!safe || !safe.startsWith(expected)) {
+  const allowedPrefixes = [keyPrefix(), "chat-images"];
+  const isOwned = allowedPrefixes.some((prefix) =>
+    safe.startsWith(`${prefix}/${userId}/`),
+  );
+  if (!safe || !isOwned) {
     throw new ApiError(400, "Invalid media key for this artist");
   }
   return safe;
@@ -83,9 +91,14 @@ export async function assertOwnedMediaKeysExist(
   return safeKeys;
 }
 
-function buildObjectKey(userId: string, contentType: string): string {
+function buildObjectKey(
+  userId: string,
+  contentType: string,
+  purpose?: UploadPurpose,
+): string {
   const ext = extForMime(contentType);
-  return `${keyPrefix()}/${userId}/${randomUUID()}.${ext}`;
+  const prefix = purpose ? keyPrefixForPurpose(purpose) : keyPrefix();
+  return `${prefix}/${userId}/${randomUUID()}.${ext}`;
 }
 
 /**
@@ -152,24 +165,31 @@ export async function startDirectUpload(
     throw new ApiError(400, "File is too large (max 100 MB per file)");
   }
 
-  const key = buildObjectKey(input.userId, contentType);
+  const chatAwareKey = buildObjectKey(input.userId, contentType, input.purpose);
   const expiresIn = UPLOAD_URL_EXPIRES_IN;
 
   if (input.fileSize <= UPLOAD_PART_SIZE) {
-    const uploadUrl = await s3PresignPutObject({ key, contentType, expiresIn });
+    const uploadUrl = await s3PresignPutObject({
+      key: chatAwareKey,
+      contentType,
+      expiresIn,
+    });
     return {
       mode: "single",
-      key,
+      key: chatAwareKey,
       uploadUrl,
       expiresIn,
       partSize: UPLOAD_PART_SIZE,
     };
   }
 
-  const { uploadId } = await s3CreateMultipartUpload({ key, contentType });
+  const { uploadId } = await s3CreateMultipartUpload({
+    key: chatAwareKey,
+    contentType,
+  });
   return {
     mode: "multipart",
-    key,
+    key: chatAwareKey,
     uploadId,
     partSize: UPLOAD_PART_SIZE,
     partCount: partCountForSize(input.fileSize),
