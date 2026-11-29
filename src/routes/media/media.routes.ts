@@ -8,6 +8,8 @@ import * as mediaService from "../../services/media.service";
 
 const router = Router();
 const artistOnly = [authenticate, authorize(ROLES.ARTIST)] as const;
+/** Artists (profile/media) + customers (chat media only; gated in controller). */
+const uploadAuthed = [authenticate, authorize(ROLES.ARTIST, ROLES.CUSTOMER)] as const;
 
 /**
  * @swagger
@@ -19,6 +21,7 @@ const artistOnly = [authenticate, authorize(ROLES.ARTIST)] as const;
  *       Files ≤ 5MB get a single PUT URL (`mode=single`).
  *       Larger files use S3 multipart (`mode=multipart`) with 5MB parts.
  *       Frontend uploads bytes to S3, then calls /media/uploads/complete for multipart.
+ *       Customers may only use purpose chatImage / chatVideo.
  *     security: [{ bearerAuth: [] }]
  *     requestBody:
  *       required: true
@@ -30,7 +33,7 @@ const artistOnly = [authenticate, authorize(ROLES.ARTIST)] as const;
  *             properties:
  *               purpose:
  *                 type: string
- *                 enum: [photo, artPhoto, faceVideo, reel, venueVideo]
+ *                 enum: [photo, artPhoto, faceVideo, reel, venueVideo, chatImage, chatVideo]
  *               contentType: { type: string, example: video/webm }
  *               fileSize: { type: integer, example: 12000000 }
  *               fileName: { type: string }
@@ -40,7 +43,7 @@ const artistOnly = [authenticate, authorize(ROLES.ARTIST)] as const;
  *       400:
  *         description: Invalid purpose/type/size
  */
-router.post("/media/uploads", ...artistOnly, mediaController.startUpload);
+router.post("/media/uploads", ...uploadAuthed, mediaController.startUpload);
 
 /**
  * @swagger
@@ -65,7 +68,7 @@ router.post("/media/uploads", ...artistOnly, mediaController.startUpload);
  *       200:
  *         description: Presigned part URL
  */
-router.post("/media/uploads/presign-part", ...artistOnly, mediaController.presignPart);
+router.post("/media/uploads/presign-part", ...uploadAuthed, mediaController.presignPart);
 
 /**
  * @swagger
@@ -96,7 +99,7 @@ router.post("/media/uploads/presign-part", ...artistOnly, mediaController.presig
  *       200:
  *         description: Final object key + public URL
  */
-router.post("/media/uploads/complete", ...artistOnly, mediaController.completeUpload);
+router.post("/media/uploads/complete", ...uploadAuthed, mediaController.completeUpload);
 
 /**
  * @swagger
@@ -119,7 +122,7 @@ router.post("/media/uploads/complete", ...artistOnly, mediaController.completeUp
  *       200:
  *         description: Upload aborted
  */
-router.post("/media/uploads/abort", ...artistOnly, mediaController.abortUpload);
+router.post("/media/uploads/abort", ...uploadAuthed, mediaController.abortUpload);
 
 /**
  * @swagger
@@ -143,7 +146,7 @@ router.post("/media/uploads/abort", ...artistOnly, mediaController.abortUpload);
  *       400:
  *         description: Invalid or unowned key
  */
-router.post("/media/discard", ...artistOnly, mediaController.discardMedia);
+router.post("/media/discard", ...uploadAuthed, mediaController.discardMedia);
 
 /**
  * @swagger

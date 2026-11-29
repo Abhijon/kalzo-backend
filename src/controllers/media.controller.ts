@@ -3,7 +3,16 @@ import { z } from "zod";
 import * as mediaService from "../services/media.service";
 import { ApiError } from "../utils/apiError";
 import { sendSuccess } from "../utils/response";
-import { UPLOAD_PURPOSES } from "../utils/upload";
+import { ROLES } from "../utils/roles";
+import { UPLOAD_PURPOSES, type UploadPurpose } from "../utils/upload";
+
+const CHAT_UPLOAD_PURPOSES = new Set<UploadPurpose>(["chatImage", "chatVideo"]);
+
+function assertUploadPurposeAllowed(role: string | undefined, purpose: UploadPurpose) {
+  if (role === ROLES.ARTIST) return;
+  if (CHAT_UPLOAD_PURPOSES.has(purpose)) return;
+  throw new ApiError(403, "Customers may only upload chat media");
+}
 
 const startSchema = z.object({
   purpose: z.enum(UPLOAD_PURPOSES),
@@ -47,6 +56,8 @@ export async function startUpload(req: Request, res: Response) {
   if (!parsed.success) {
     throw new ApiError(400, parsed.error.issues[0]?.message ?? "Invalid upload request");
   }
+
+  assertUploadPurposeAllowed(req.user?.role, parsed.data.purpose);
 
   const result = await mediaService.startDirectUpload({
     userId: req.user!.id,
