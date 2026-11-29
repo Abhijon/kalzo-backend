@@ -37,6 +37,8 @@ const createSchema = z
     guests: z.string().trim().max(100).optional(),
     note: z.string().trim().max(2000).optional(),
     amountInr: z.number().int().min(0).max(10_000_000).optional(),
+    artistAmountInr: z.number().int().min(0).max(10_000_000).optional(),
+    platformFeeInr: z.number().int().min(0).max(10_000_000).optional(),
   })
   .refine((b) => Boolean(b.artistId || b.artistProfileId), {
     message: "artistId is required",

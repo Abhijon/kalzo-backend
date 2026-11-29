@@ -3,11 +3,11 @@
  * Mirrors Kalzo-frontend src/lib/bookingPrice.ts + fees.ts (including service fee).
  */
 
-export function serviceFee(rate: number): number {
-  if (rate <= 2500) return 99;
-  if (rate <= 5000) return 199;
-  if (rate <= 7500) return 299;
-  return 500;
+import { serviceFee as feeForOrder } from "./walletMoney";
+
+/** @deprecated Prefer fee on subtotal via walletMoney.serviceFee — kept for call sites. */
+export function serviceFee(orderAmountInr: number): number {
+  return feeForOrder(orderAmountInr);
 }
 
 export type QuoteArtist = {
@@ -103,7 +103,7 @@ export function quoteArtistForVenue(
 
   const performance = rate * qty;
   const subtotal = performance + travel + stay;
-  const fee = serviceFee(rate);
+  const fee = feeForOrder(subtotal);
   return {
     rate,
     quantity: qty,

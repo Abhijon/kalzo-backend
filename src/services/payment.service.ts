@@ -9,8 +9,13 @@ import {
 import { ApiError } from "../utils/apiError";
 import { newBookingCodes } from "../utils/bookingCodes";
 import { PAYMENT_STATUS } from "../utils/paymentStatus";
+import { customerChargeInr } from "../utils/walletMoney";
 import { bookingSelect } from "./booking.service";
 import * as bookingNotify from "./bookingNotify.service";
+
+function chargeInr(booking: { amountInr: number; platformFeeInr?: number | null }) {
+  return customerChargeInr(booking.amountInr, booking.platformFeeInr ?? 0);
+}
 
 const payableStatuses = ["pending", "accepted"] as const;
 
@@ -62,10 +67,14 @@ async function markBookingPaidAtomic(input: {
   const codes = newBookingCodes();
   const prior = await prisma.booking.findUnique({
     where: { id: input.bookingId },
-    select: { amountInr: true, totalPaidInr: true },
+    select: { amountInr: true, platformFeeInr: true, totalPaidInr: true },
   });
   const totalPaidInr =
-    prior && prior.totalPaidInr > 0 ? prior.totalPaidInr : prior?.amountInr ?? 0;
+    prior && prior.totalPaidInr > 0
+      ? prior.totalPaidInr
+      : prior
+        ? chargeInr(prior)
+        : 0;
 
   const updated = await prisma.booking.updateMany({
     where: {
@@ -206,7 +215,7 @@ export async function reconcileOrderWithRazorpay(
 
     const authorized = items.find((p) => p.status === "authorized");
     if (authorized) {
-      const amountPaise = inrToPaise(booking.amountInr);
+      const amountPaise = inrToPaise(chargeInr(booking));
       await rzp.payments.capture(String(authorized.id), amountPaise, "INR");
       const res = await markBookingPaidAtomic({
         bookingId: booking.id,
@@ -259,6 +268,8 @@ export async function createPaymentOrder(input: {
     throw new ApiError(409, "Idempotency-Key was already used for another booking");
   }
 
+  const payable = chargeInr(booking!);
+
   // Exact idempotent retry of the same request (same key, not forcing a new order)
   if (
     !input.forceNew &&
@@ -268,8 +279,8 @@ export async function createPaymentOrder(input: {
   ) {
     return {
       bookingId: booking!.id,
-      amountInr: booking!.amountInr,
-      amountPaise: inrToPaise(booking!.amountInr),
+      amountInr: payable,
+      amountPaise: inrToPaise(payable),
       currency: "INR",
       keyId: razorpayKeyId(),
       orderId: booking!.razorpayOrderId,
@@ -279,10 +290,16 @@ export async function createPaymentOrder(input: {
   }
 
   if (byKey?.razorpayOrderId && byKey.paymentStatus === PAYMENT_STATUS.CREATED && !input.forceNew) {
+    const byKeyCharge = chargeInr({
+      amountInr: byKey.amountInr,
+      platformFeeInr: 0,
+    });
+    // Prefer live booking fee when same booking
+    const amt = byKey.id === input.bookingId ? payable : byKeyCharge;
     return {
       bookingId: byKey.id,
-      amountInr: byKey.amountInr,
-      amountPaise: inrToPaise(byKey.amountInr),
+      amountInr: amt,
+      amountPaise: inrToPaise(amt),
       currency: "INR",
       keyId: razorpayKeyId(),
       orderId: byKey.razorpayOrderId,
@@ -295,10 +312,11 @@ export async function createPaymentOrder(input: {
   if (booking!.razorpayOrderId) {
     const reconciled = await reconcileOrderWithRazorpay(booking!);
     if (reconciled.paid) {
+      const paidAmt = chargeInr(reconciled.booking);
       return {
         bookingId: reconciled.booking.id,
-        amountInr: reconciled.booking.amountInr,
-        amountPaise: inrToPaise(reconciled.booking.amountInr),
+        amountInr: paidAmt,
+        amountPaise: inrToPaise(paidAmt),
         currency: "INR",
         keyId: null,
         orderId: reconciled.booking.razorpayOrderId ?? booking!.razorpayOrderId,
@@ -309,7 +327,7 @@ export async function createPaymentOrder(input: {
     }
   }
 
-  const amountPaise = inrToPaise(booking!.amountInr);
+  const amountPaise = inrToPaise(payable);
   const rzp = getRazorpayClient();
   const order = await rzp.orders.create({
     amount: amountPaise,
@@ -318,6 +336,8 @@ export async function createPaymentOrder(input: {
     notes: {
       bookingId: booking!.id,
       customerUserId: input.customerUserId,
+      artistAmountInr: String(booking!.amountInr),
+      platformFeeInr: String(booking!.platformFeeInr ?? 0),
     },
   });
 
@@ -335,7 +355,7 @@ export async function createPaymentOrder(input: {
 
     return {
       bookingId: updated.id,
-      amountInr: updated.amountInr,
+      amountInr: payable,
       amountPaise,
       currency: "INR",
       keyId: razorpayKeyId(),
@@ -354,8 +374,8 @@ export async function createPaymentOrder(input: {
       if (again?.razorpayOrderId) {
         return {
           bookingId: again.id,
-          amountInr: again.amountInr,
-          amountPaise: inrToPaise(again.amountInr),
+          amountInr: chargeInr(again),
+          amountPaise: inrToPaise(chargeInr(again)),
           currency: "INR",
           keyId: razorpayKeyId(),
           orderId: again.razorpayOrderId,

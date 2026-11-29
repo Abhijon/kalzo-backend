@@ -5,7 +5,9 @@ import * as bookingNotify from "../services/bookingNotify.service";
 import * as bookingService from "../services/booking.service";
 import * as mediaService from "../services/media.service";
 import * as paymentService from "../services/payment.service";
+import * as walletService from "../services/wallet.service";
 import { prisma } from "../lib/prisma";
+import { serviceFee } from "../utils/walletMoney";
 import { getRazorpayClient, inrToPaise, razorpayKeyId, verifyPaymentSignature } from "../lib/razorpay";
 import { ApiError } from "../utils/apiError";
 import { isBookingOtp, matchesBookingOtp, normalizeOtp } from "../utils/bookingCodes";
@@ -88,10 +90,27 @@ export async function createBooking(req: Request, res: Response) {
     );
   }
 
-  const amountInr =
+  // amountInr = artist earnings (performance + travel + stay).
+  // platformFeeInr = Kalzo fee on that subtotal; customer pays amount + fee.
+  // Legacy clients may send patron total as amountInr — if platformFeeInr is omitted
+  // we treat amountInr as artist amount and compute fee from it.
+  let amountInr =
     typeof req.body.amountInr === "number" && req.body.amountInr >= 0
       ? Math.floor(req.body.amountInr)
       : (artist.rateInr ?? 0);
+  let platformFeeInr =
+    typeof req.body.platformFeeInr === "number" && req.body.platformFeeInr >= 0
+      ? Math.floor(req.body.platformFeeInr)
+      : serviceFee(amountInr);
+
+  // If client sent artistAmountInr explicitly, prefer it.
+  if (typeof req.body.artistAmountInr === "number" && req.body.artistAmountInr >= 0) {
+    amountInr = Math.floor(req.body.artistAmountInr);
+    platformFeeInr =
+      typeof req.body.platformFeeInr === "number" && req.body.platformFeeInr >= 0
+        ? Math.floor(req.body.platformFeeInr)
+        : serviceFee(amountInr);
+  }
 
   const booking = await bookingService.createBooking({
     customerUserId: req.user!.id,
@@ -101,6 +120,7 @@ export async function createBooking(req: Request, res: Response) {
     guests,
     note,
     amountInr,
+    platformFeeInr,
   });
 
   sendSuccess(
@@ -218,6 +238,11 @@ export async function updateBookingStatus(req: Request, res: Response) {
   if (status === BOOKING_STATUS.ACCEPTED) {
     try {
       const { accepted, competingIds } = await bookingService.acceptBookingAndLockDate(booking.id);
+      try {
+        await walletService.creditAdvanceForBooking(booking.id);
+      } catch (walletErr) {
+        console.error("[wallet] advance credit failed", booking.id, walletErr);
+      }
       void bookingNotify.notifyCustomerBookingStatus({
         bookingId: booking.id,
         status: BOOKING_STATUS.ACCEPTED,
@@ -360,13 +385,19 @@ export async function verifyClosingCode(req: Request, res: Response) {
     payoutStatus: "setup_required",
   });
 
+  try {
+    await walletService.creditBalanceForBooking(booking.id);
+  } catch (walletErr) {
+    console.error("[wallet] balance credit failed", booking.id, walletErr);
+  }
+
   void bookingNotify.notifyCustomerBookingStatus({
     bookingId: booking.id,
     status: BOOKING_STATUS.COMPLETED,
   });
 
   sendSuccess(res, {
-    message: "Show completed. Payment is queued for admin release — not yet paid to your bank.",
+    message: "Show completed. Remaining 75% credited to your Kalzo wallet.",
     booking: toBookingDto(updated, "artist"),
   });
 }

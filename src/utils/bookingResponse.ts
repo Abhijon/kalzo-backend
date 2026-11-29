@@ -12,6 +12,7 @@ type BookingRow = {
   guests: string | null;
   note: string | null;
   amountInr: number;
+  platformFeeInr?: number;
   status: string;
   paymentStatus: string;
   paymentIdempotencyKey?: string | null;
@@ -82,7 +83,10 @@ export function toBookingDto(row: BookingRow, audience: BookingDtoAudience = "cu
   const weekday = weekdayFromDate(row.eventDate);
   const reveal = codeRevealForStatus(row.status);
   const isCustomer = audience === "customer" || audience === "admin";
-  const totalPaidInr = row.totalPaidInr && row.totalPaidInr > 0 ? row.totalPaidInr : row.amountInr;
+  const platformFeeInr = row.platformFeeInr ?? 0;
+  const chargeInr = row.amountInr + platformFeeInr;
+  const totalPaidInr =
+    row.totalPaidInr && row.totalPaidInr > 0 ? row.totalPaidInr : chargeInr;
 
   return {
     id: row.id,
@@ -95,6 +99,8 @@ export function toBookingDto(row: BookingRow, audience: BookingDtoAudience = "cu
     guests: row.guests,
     note: row.note,
     amountInr: row.amountInr,
+    platformFeeInr,
+    customerPaysInr: chargeInr,
     totalPaidInr,
     status: row.status,
     paymentStatus: row.paymentStatus,

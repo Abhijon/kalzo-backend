@@ -20,6 +20,7 @@ export const bookingSelect = {
   guests: true,
   note: true,
   amountInr: true,
+  platformFeeInr: true,
   status: true,
   paymentStatus: true,
   paymentIdempotencyKey: true,
@@ -94,6 +95,7 @@ export type BookingCreateInput = {
   guests?: string | null;
   note?: string | null;
   amountInr?: number;
+  platformFeeInr?: number;
 };
 
 export function createBooking(data: BookingCreateInput) {
@@ -106,6 +108,7 @@ export function createBooking(data: BookingCreateInput) {
       guests: data.guests ?? null,
       note: data.note ?? null,
       amountInr: data.amountInr ?? 0,
+      platformFeeInr: data.platformFeeInr ?? 0,
       status: "pending",
     },
     select: bookingSelect,

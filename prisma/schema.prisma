@@ -149,6 +149,9 @@ model ArtistProfile {
   reviews              ArtistReview[]
   favoritedBy          CustomerFavorite[]
   conversations        Conversation[]
+  wallet               ArtistWallet?
+  walletEarnings       ArtistWalletEarning[]
+  withdrawRequests     WalletWithdrawRequest[]
 
   createdAt          DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt          DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
@@ -251,8 +254,10 @@ model Booking {
   address         String
   guests          String?
   note            String?
-  /// Quoted amount (INR). Charged via Razorpay after booking is created.
+  /// Artist earnings base (performance + travel + stay). Not including Kalzo fee.
   amountInr       Int           @default(0) @map("amount_inr")
+  /// Kalzo service fee charged to the customer on top of amountInr.
+  platformFeeInr  Int           @default(0) @map("platform_fee_inr")
   status          BookingStatus @default(pending)
   paymentStatus   PaymentStatus @default(unpaid) @map("payment_status")
   /// Client Idempotency-Key for create-order — prevents duplicate Razorpay orders
@@ -291,6 +296,7 @@ model Booking {
   venueVideoPath    String?     @map("venue_video_path")
   payoutStatus      PayoutStatus @default(not_applicable) @map("payout_status")
   review          ArtistReview?
+  walletEarning   ArtistWalletEarning?
   createdAt       DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt       DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -302,6 +308,82 @@ model Booking {
   @@index([payoutStatus])
   @@index([eventDate])
   @@map("bookings")
+}
+
+enum WalletWithdrawStatus {
+  pending
+  approved
+  rejected
+  paid
+}
+
+/// Running wallet balance for an artist (manual bank payouts via withdraw requests).
+model ArtistWallet {
+  id                String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  artistProfileId   String        @unique @map("artist_profile_id") @db.Uuid
+  artist            ArtistProfile @relation(fields: [artistProfileId], references: [id], onDelete: Cascade)
+  /// Spendable balance (credits minus pending/approved/paid withdrawals).
+  availableInr      Int           @default(0) @map("available_inr")
+  /// Lifetime credits from bookings (25% + 75%).
+  totalEarnedInr    Int           @default(0) @map("total_earned_inr")
+  /// Lifetime amount marked paid out by admin.
+  totalWithdrawnInr Int           @default(0) @map("total_withdrawn_inr")
+  /// Sum of withdraw requests currently pending or approved (locked from available).
+  pendingWithdrawInr Int          @default(0) @map("pending_withdraw_inr")
+  createdAt         DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("artist_wallets")
+}
+
+/// One wallet history row per booking — advance + balance aggregated here.
+model ArtistWalletEarning {
+  id                 String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  artistProfileId    String        @map("artist_profile_id") @db.Uuid
+  artist             ArtistProfile @relation(fields: [artistProfileId], references: [id], onDelete: Cascade)
+  bookingId          String        @unique @map("booking_id") @db.Uuid
+  booking            Booking       @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  customerUserId     String        @map("customer_user_id") @db.Uuid
+  customerName       String        @default("") @map("customer_name")
+  eventDate          DateTime      @map("event_date") @db.Date
+  /// Full artist booking amount (100%).
+  bookingAmountInr   Int           @map("booking_amount_inr")
+  /// Kalzo fee paid by customer (display / admin commission).
+  platformFeeInr     Int           @default(0) @map("platform_fee_inr")
+  /// 25% advance portion.
+  advanceInr         Int           @map("advance_inr")
+  /// 75% remaining portion.
+  balanceInr         Int           @map("balance_inr")
+  /// How much of bookingAmountInr has been credited so far.
+  creditedInr        Int           @default(0) @map("credited_inr")
+  advanceCreditedAt  DateTime?     @map("advance_credited_at") @db.Timestamptz(6)
+  balanceCreditedAt  DateTime?     @map("balance_credited_at") @db.Timestamptz(6)
+  createdAt          DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@index([artistProfileId])
+  @@index([customerUserId])
+  @@index([createdAt])
+  @@map("artist_wallet_earnings")
+}
+
+model WalletWithdrawRequest {
+  id               String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  artistProfileId  String               @map("artist_profile_id") @db.Uuid
+  artist           ArtistProfile        @relation(fields: [artistProfileId], references: [id], onDelete: Cascade)
+  amountInr        Int                  @map("amount_inr")
+  status           WalletWithdrawStatus @default(pending)
+  adminRemark      String?              @map("admin_remark")
+  reviewedByUserId String?              @map("reviewed_by_user_id") @db.Uuid
+  reviewedAt       DateTime?            @map("reviewed_at") @db.Timestamptz(6)
+  paidAt           DateTime?            @map("paid_at") @db.Timestamptz(6)
+  createdAt        DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime             @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@index([artistProfileId])
+  @@index([status])
+  @@index([createdAt])
+  @@map("wallet_withdraw_requests")
 }
 
 /// One patron review per completed booking.
