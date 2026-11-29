@@ -301,13 +301,19 @@ export async function listVerifiedArtists(req: Request, res: Response) {
     weekday: weekday ?? undefined,
   });
 
-  let favoriteSet = new Set<string>();
-  if (req.user?.id) {
-    try {
-      const favIds = await favoriteService.getFavoriteArtistIds(req.user.id);
-      favoriteSet = new Set(favIds);
-    } catch {}
-  }
+  const [favoriteSet, bookedDatesMap] = await Promise.all([
+    (async () => {
+      const set = new Set<string>();
+      if (req.user?.id) {
+        try {
+          const favIds = await favoriteService.getFavoriteArtistIds(req.user.id);
+          return new Set(favIds);
+        } catch {}
+      }
+      return set;
+    })(),
+    availabilityService.listBookedDatesForArtists(artists.map((a) => a.id)),
+  ]);
 
   sendSuccess(res, {
     artists: artists.map((a) => {
@@ -315,6 +321,7 @@ export async function listVerifiedArtists(req: Request, res: Response) {
       return {
         ...pub,
         isFavorited: favoriteSet.has(a.id),
+        bookedDates: bookedDatesMap.get(a.id) ?? [],
       };
     }),
     pagination: paginationMeta(totalCount, q),
@@ -328,18 +335,24 @@ export async function getArtistById(req: Request, res: Response) {
     throw new ApiError(404, "Artist not found");
   }
 
-  let isFavorited = false;
-  if (req.user?.id) {
-    try {
-      const favIds = await favoriteService.getFavoriteArtistIds(req.user.id);
-      isFavorited = favIds.includes(artist.id);
-    } catch {}
-  }
+  const [isFavorited, bookedDates] = await Promise.all([
+    (async () => {
+      if (req.user?.id) {
+        try {
+          const favIds = await favoriteService.getFavoriteArtistIds(req.user.id);
+          return favIds.includes(artist.id);
+        } catch {}
+      }
+      return false;
+    })(),
+    availabilityService.listBookedDatesForArtist(artist.id),
+  ]);
 
   sendSuccess(res, {
     artist: {
       ...toPublicArtistDetail(artist),
       isFavorited,
+      bookedDates,
     },
   });
 }
