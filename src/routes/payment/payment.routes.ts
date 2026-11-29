@@ -147,4 +147,11 @@ router.get(
   paymentController.getPayment,
 );
 
+router.post(
+  "/bookings/:id/payment/fail",
+  ...customerOnly,
+  validateParams(uuidParam),
+  paymentController.failPaymentAttempt,
+);
+
 export default router;

@@ -4,21 +4,27 @@ import * as availabilityService from "../services/availability.service";
 import * as bookingNotify from "../services/bookingNotify.service";
 import * as bookingService from "../services/booking.service";
 import * as mediaService from "../services/media.service";
+import * as paymentService from "../services/payment.service";
+import { prisma } from "../lib/prisma";
+import { getRazorpayClient, inrToPaise, razorpayKeyId, verifyPaymentSignature } from "../lib/razorpay";
 import { ApiError } from "../utils/apiError";
 import { isBookingOtp, matchesBookingOtp, normalizeOtp } from "../utils/bookingCodes";
 import {
   BOOKING_STATUS,
   BOOKING_STATUSES,
   OTP_MAX_ATTEMPTS,
+  REFUND_STATUS,
   canTransition,
   type BookingStatusValue,
 } from "../utils/bookingStatus";
+import { priceDiffTag, quoteArtistForVenue } from "../utils/bookingQuote";
 import { toBookingDto } from "../utils/bookingResponse";
 import { paginationMeta, parsePagination } from "../utils/pagination";
 import { PAYMENT_STATUS } from "../utils/paymentStatus";
 import { sendSuccess } from "../utils/response";
 import { VERIFICATION_STATUS } from "../utils/verification";
 import { weekdayName } from "../utils/weekdays";
+import { publicUrl } from "../services/media.service";
 
 async function loadArtistPaidBooking(req: Request) {
   const profile = await artistService.ensureProfileByUserId(req.user!.id);
@@ -68,6 +74,18 @@ export async function createBooking(req: Request, res: Response) {
   const blocking = await bookingService.countBlockingBookingsForDate(artist.id, eventDate);
   if (blocking > 0) {
     throw new ApiError(409, "This date is already booked with this artist");
+  }
+
+  const existingSameCustomer = await bookingService.findSameCustomerPaidBooking({
+    customerUserId: req.user!.id,
+    artistProfileId: artist.id,
+    eventDate,
+  });
+  if (existingSameCustomer) {
+    throw new ApiError(
+      409,
+      "You already have an active paid booking with this artist on this date.",
+    );
   }
 
   const amountInr =
@@ -197,6 +215,37 @@ export async function updateBookingStatus(req: Request, res: Response) {
     await bookingService.ensureBookingCodes(booking.id);
   }
 
+  if (status === BOOKING_STATUS.ACCEPTED) {
+    try {
+      const { accepted, competingIds } = await bookingService.acceptBookingAndLockDate(booking.id);
+      void bookingNotify.notifyCustomerBookingStatus({
+        bookingId: booking.id,
+        status: BOOKING_STATUS.ACCEPTED,
+      });
+      for (const id of competingIds) {
+        void bookingNotify.notifyCustomerBookingStatus({
+          bookingId: id,
+          status: BOOKING_STATUS.ARTIST_UNAVAILABLE,
+        });
+      }
+      sendSuccess(res, {
+        message: "Booking accepted. This date is now locked for you.",
+        booking: toBookingDto(accepted, "artist"),
+        displacedCount: competingIds.length,
+      });
+      return;
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "";
+      if (msg === "DATE_LOCKED") {
+        throw new ApiError(409, "Another booking was already accepted for this date");
+      }
+      if (msg === "NOT_PENDING" || msg === "NOT_PAID") {
+        throw new ApiError(400, `Cannot change booking from "${from}" to "${status}"`);
+      }
+      throw err;
+    }
+  }
+
   const updated = await bookingService.updateBookingStatus(booking.id, status);
 
   void bookingNotify.notifyCustomerBookingStatus({ bookingId: booking.id, status });
@@ -319,5 +368,368 @@ export async function verifyClosingCode(req: Request, res: Response) {
   sendSuccess(res, {
     message: "Show completed. Payment is queued for admin release — not yet paid to your bank.",
     booking: toBookingDto(updated, "artist"),
+  });
+}
+
+function assertPatronSelfServe(booking: {
+  customerUserId: string;
+  status: string;
+  paymentStatus: string;
+  refundStatus?: string;
+}, userId: string) {
+  if (booking.customerUserId !== userId) throw new ApiError(404, "Booking not found");
+  if (booking.paymentStatus !== PAYMENT_STATUS.PAID) {
+    throw new ApiError(400, "Only paid bookings can use reassignment or refund");
+  }
+  const okStatus =
+    booking.status === BOOKING_STATUS.ARTIST_UNAVAILABLE ||
+    booking.status === BOOKING_STATUS.REJECTED;
+  if (!okStatus) {
+    throw new ApiError(400, `Booking status "${booking.status}" is not eligible for self-serve`);
+  }
+  if ((booking.refundStatus ?? REFUND_STATUS.NONE) !== REFUND_STATUS.NONE) {
+    throw new ApiError(409, "A refund has already been processed for this booking");
+  }
+}
+
+/** GET /bookings/:id/alternatives */
+export async function getAlternatives(req: Request, res: Response) {
+  const booking = await bookingService.findBookingById(String(req.params.id));
+  if (!booking) throw new ApiError(404, "Booking not found");
+  assertPatronSelfServe(booking, req.user!.id);
+
+  const result = await bookingService.findAlternativeArtists(booking.id);
+  if (!result) throw new ApiError(404, "Booking not found");
+
+  sendSuccess(res, {
+    bookingId: booking.id,
+    totalPaidInr: result.totalPaidInr,
+    venueCity: result.venueCity,
+    reassignmentCount: booking.reassignmentCount ?? 0,
+    alternatives: result.alternatives.map((a) => ({
+      ...a,
+      photoUrl: a.photoPath ? publicUrl(a.photoPath) : null,
+      photoPath: undefined,
+    })),
+  });
+}
+
+/** POST /bookings/:id/reassign — { targetArtistProfileId } */
+export async function reassignBooking(req: Request, res: Response) {
+  const targetArtistProfileId = String(req.body.targetArtistProfileId ?? "").trim();
+  if (!targetArtistProfileId) throw new ApiError(400, "targetArtistProfileId is required");
+
+  const booking = await bookingService.findBookingById(String(req.params.id));
+  if (!booking) throw new ApiError(404, "Booking not found");
+  assertPatronSelfServe(booking, req.user!.id);
+
+  const artist = await artistService.findProfileById(targetArtistProfileId);
+  if (!artist || artist.verificationStatus !== VERIFICATION_STATUS.VERIFIED) {
+    throw new ApiError(404, "Target artist not found");
+  }
+  if (artist.id === booking.artistProfileId) {
+    throw new ApiError(400, "Choose a different artist");
+  }
+
+  const blocking = await bookingService.countBlockingBookingsForDate(
+    artist.id,
+    booking.eventDate,
+  );
+  if (blocking > 0) {
+    throw new ApiError(409, "This artist is already locked for that date");
+  }
+
+  const weekday = availabilityService.weekdayFromDate(booking.eventDate);
+  const open = await availabilityService.isWeekdayActive(artist.id, weekday);
+  if (!open) throw new ApiError(400, "Target artist is not available on that weekday");
+
+  const city =
+    booking.customer.customerProfile?.location?.trim() ||
+    booking.artist.baseCity?.trim() ||
+    "";
+  let quote;
+  try {
+    quote = quoteArtistForVenue(artist, { city, quantity: 1 });
+  } catch {
+    throw new ApiError(400, "This artist has not set a price yet");
+  }
+
+  const totalPaid = booking.totalPaidInr > 0 ? booking.totalPaidInr : booking.amountInr;
+  const { priceDiffInr, priceTag } = priceDiffTag(quote.totalRateInr, totalPaid);
+
+  if (priceTag === "pay_difference") {
+    sendSuccess(res, {
+      success: false,
+      requiresPayment: true,
+      differenceInr: priceDiffInr,
+      totalRateInr: quote.totalRateInr,
+      totalPaidInr: totalPaid,
+      targetArtistProfileId: artist.id,
+      priceTag,
+    });
+    return;
+  }
+
+  const originalArtistId = booking.originalArtistProfileId || booking.artistProfileId;
+
+  if (priceTag === "refund_difference") {
+    const refundAmount = Math.abs(priceDiffInr);
+    let refundId: string;
+    try {
+      const refund = await paymentService.executeInstantRazorpayRefund({
+        razorpayPaymentId: booking.razorpayPaymentId!,
+        amountInr: refundAmount,
+        notes: {
+          bookingId: booking.id,
+          reason: "reassignment_price_difference",
+          targetArtistId: artist.id,
+        },
+      });
+      refundId = refund.id;
+    } catch (err) {
+      await bookingService.updateBookingFields(booking.id, {
+        refundStatus: REFUND_STATUS.FAILED,
+        refundError: err instanceof ApiError ? err.message : "Razorpay refund failed",
+      });
+      throw err;
+    }
+
+    const updated = await bookingService.updateBookingFields(booking.id, {
+      artist: { connect: { id: artist.id } },
+      status: BOOKING_STATUS.PENDING,
+      amountInr: quote.totalRateInr,
+      totalPaidInr: quote.totalRateInr,
+      excessAmountInr: refundAmount,
+      refundStatus: REFUND_STATUS.PARTIAL_REFUNDED,
+      refundAmountInr: refundAmount,
+      refundRazorpayId: refundId,
+      refundProcessedAt: new Date(),
+      refundError: null,
+      originalArtistProfileId: originalArtistId,
+      reassignmentCount: { increment: 1 },
+      reassignedAt: new Date(),
+      pendingReassignArtistId: null,
+      supplementaryOrderId: null,
+      supplementaryPaymentId: null,
+      supplementaryAmountInr: 0,
+    });
+
+    void bookingNotify.notifyArtistBookingPaid(updated.id);
+
+    sendSuccess(res, {
+      success: true,
+      refundedDifference: true,
+      requiresPayment: false,
+      refundAmountInr: refundAmount,
+      refundRazorpayId: refundId,
+      booking: toBookingDto(updated, "customer"),
+    });
+    return;
+  }
+
+  // Equal price — immediate transfer
+  const updated = await bookingService.updateBookingFields(booking.id, {
+    artist: { connect: { id: artist.id } },
+    status: BOOKING_STATUS.PENDING,
+    amountInr: quote.totalRateInr,
+    originalArtistProfileId: originalArtistId,
+    reassignmentCount: { increment: 1 },
+    reassignedAt: new Date(),
+    pendingReassignArtistId: null,
+  });
+
+  void bookingNotify.notifyArtistBookingPaid(updated.id);
+
+  sendSuccess(res, {
+    success: true,
+    requiresPayment: false,
+    refundedDifference: false,
+    booking: toBookingDto(updated, "customer"),
+  });
+}
+
+/** POST /bookings/:id/reassign/pay-difference */
+export async function payReassignDifference(req: Request, res: Response) {
+  const targetArtistProfileId = String(req.body.targetArtistProfileId ?? "").trim();
+  if (!targetArtistProfileId) throw new ApiError(400, "targetArtistProfileId is required");
+
+  const booking = await bookingService.findBookingById(String(req.params.id));
+  if (!booking) throw new ApiError(404, "Booking not found");
+  assertPatronSelfServe(booking, req.user!.id);
+
+  const artist = await artistService.findProfileById(targetArtistProfileId);
+  if (!artist || artist.verificationStatus !== VERIFICATION_STATUS.VERIFIED) {
+    throw new ApiError(404, "Target artist not found");
+  }
+
+  const city =
+    booking.customer.customerProfile?.location?.trim() ||
+    booking.artist.baseCity?.trim() ||
+    "";
+  let quote;
+  try {
+    quote = quoteArtistForVenue(artist, { city, quantity: 1 });
+  } catch {
+    throw new ApiError(400, "This artist has not set a price yet");
+  }
+
+  const totalPaid = booking.totalPaidInr > 0 ? booking.totalPaidInr : booking.amountInr;
+  const { priceDiffInr, priceTag } = priceDiffTag(quote.totalRateInr, totalPaid);
+  if (priceTag !== "pay_difference" || priceDiffInr < 1) {
+    throw new ApiError(400, "No price difference payment is required for this artist");
+  }
+
+  const rzp = getRazorpayClient();
+  const order = (await rzp.orders.create({
+    amount: inrToPaise(priceDiffInr),
+    currency: "INR",
+    receipt: `diff_${booking.id.slice(0, 8)}_${Date.now()}`.slice(0, 40),
+    notes: {
+      bookingId: booking.id,
+      reason: "reassignment_price_difference",
+      targetArtistId: artist.id,
+    },
+  })) as { id: string };
+
+  await bookingService.updateBookingFields(booking.id, {
+    supplementaryOrderId: String(order.id),
+    supplementaryAmountInr: priceDiffInr,
+    pendingReassignArtistId: artist.id,
+  });
+
+  sendSuccess(res, {
+    bookingId: booking.id,
+    orderId: String(order.id),
+    amountInr: priceDiffInr,
+    amountPaise: inrToPaise(priceDiffInr),
+    currency: "INR",
+    keyId: razorpayKeyId(),
+    targetArtistProfileId: artist.id,
+    totalRateInr: quote.totalRateInr,
+  });
+}
+
+/** POST /bookings/:id/reassign/verify-difference */
+export async function verifyReassignDifference(req: Request, res: Response) {
+  const orderId = String(req.body.razorpayOrderId ?? req.body.orderId ?? "").trim();
+  const paymentId = String(req.body.razorpayPaymentId ?? req.body.paymentId ?? "").trim();
+  const signature = String(req.body.razorpaySignature ?? req.body.signature ?? "").trim();
+  if (!orderId || !paymentId || !signature) {
+    throw new ApiError(400, "orderId, paymentId and signature are required");
+  }
+
+  const booking = await bookingService.findBookingById(String(req.params.id));
+  if (!booking) throw new ApiError(404, "Booking not found");
+  assertPatronSelfServe(booking, req.user!.id);
+
+  if (!booking.supplementaryOrderId || booking.supplementaryOrderId !== orderId) {
+    throw new ApiError(400, "Supplementary order does not match this booking");
+  }
+  if (!booking.pendingReassignArtistId) {
+    throw new ApiError(400, "No pending reassignment artist on this booking");
+  }
+
+  const ok = verifyPaymentSignature({ orderId, paymentId, signature });
+  if (!ok) throw new ApiError(400, "Invalid payment signature");
+
+  const artist = await artistService.findProfileById(booking.pendingReassignArtistId);
+  if (!artist) throw new ApiError(404, "Target artist not found");
+
+  const diff = booking.supplementaryAmountInr || 0;
+  const totalPaid = (booking.totalPaidInr > 0 ? booking.totalPaidInr : booking.amountInr) + diff;
+  const originalArtistId = booking.originalArtistProfileId || booking.artistProfileId;
+
+  const city =
+    booking.customer.customerProfile?.location?.trim() ||
+    booking.artist.baseCity?.trim() ||
+    "";
+  let quote;
+  try {
+    quote = quoteArtistForVenue(artist, { city, quantity: 1 });
+  } catch {
+    quote = { totalRateInr: totalPaid };
+  }
+
+  const updated = await bookingService.updateBookingFields(booking.id, {
+    artist: { connect: { id: artist.id } },
+    status: BOOKING_STATUS.PENDING,
+    amountInr: quote.totalRateInr,
+    totalPaidInr: totalPaid,
+    supplementaryPaymentId: paymentId,
+    originalArtistProfileId: originalArtistId,
+    reassignmentCount: { increment: 1 },
+    reassignedAt: new Date(),
+    pendingReassignArtistId: null,
+  });
+
+  void bookingNotify.notifyArtistBookingPaid(updated.id);
+
+  sendSuccess(res, {
+    success: true,
+    booking: toBookingDto(updated, "customer"),
+  });
+}
+
+/** POST /bookings/:id/instant-refund */
+export async function instantRefund(req: Request, res: Response) {
+  const booking = await bookingService.findBookingById(String(req.params.id));
+  if (!booking) throw new ApiError(404, "Booking not found");
+  assertPatronSelfServe(booking, req.user!.id);
+
+  const amountInr = booking.totalPaidInr > 0 ? booking.totalPaidInr : booking.amountInr;
+  if (!booking.razorpayPaymentId) {
+    throw new ApiError(400, "No Razorpay payment on this booking");
+  }
+
+  // Optimistic lock: only first caller proceeds
+  const claimed = await prisma.booking.updateMany({
+    where: {
+      id: booking.id,
+      refundStatus: REFUND_STATUS.NONE,
+      status: { in: [BOOKING_STATUS.ARTIST_UNAVAILABLE, BOOKING_STATUS.REJECTED] },
+    },
+    data: {
+      // temporary marker via refundError until Razorpay returns
+      refundError: "processing",
+    },
+  });
+  if (claimed.count === 0) {
+    throw new ApiError(409, "Refund already in progress or completed");
+  }
+
+  let refundId: string;
+  try {
+    const refund = await paymentService.executeInstantRazorpayRefund({
+      razorpayPaymentId: booking.razorpayPaymentId,
+      amountInr,
+      notes: {
+        bookingId: booking.id,
+        reason: "patron_instant_cancellation",
+      },
+    });
+    refundId = refund.id;
+  } catch (err) {
+    await bookingService.updateBookingFields(booking.id, {
+      refundStatus: REFUND_STATUS.FAILED,
+      refundError: err instanceof ApiError ? err.message : "Razorpay refund failed",
+    });
+    throw err;
+  }
+
+  const updated = await bookingService.updateBookingFields(booking.id, {
+    status: BOOKING_STATUS.CANCELLED,
+    refundStatus: REFUND_STATUS.REFUNDED,
+    refundAmountInr: amountInr,
+    refundRazorpayId: refundId,
+    refundProcessedAt: new Date(),
+    refundError: null,
+    pendingReassignArtistId: null,
+  });
+
+  sendSuccess(res, {
+    success: true,
+    refundId,
+    amountInr,
+    booking: toBookingDto(updated, "customer"),
   });
 }

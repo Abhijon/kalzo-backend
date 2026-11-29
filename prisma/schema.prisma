@@ -209,17 +209,28 @@ enum BookingStatus {
   pending
   accepted
   rejected
+  /// Artist accepted another patron for this date (or equal self-serve after reject).
+  artist_unavailable
   arrived
   arrival_confirmed
   performing
   finished
   completed
+  /// Full refund executed or unpaid draft archived.
+  cancelled
 }
 
 enum PaymentStatus {
   unpaid
   created
   paid
+  failed
+}
+
+enum RefundStatus {
+  none
+  partial_refunded
+  refunded
   failed
 }
 
@@ -249,6 +260,29 @@ model Booking {
   razorpayOrderId   String?     @unique @map("razorpay_order_id")
   razorpayPaymentId String?     @unique @map("razorpay_payment_id")
   paidAt            DateTime?   @map("paid_at") @db.Timestamptz(6)
+
+  /// Reassignment audit
+  originalArtistProfileId String?   @map("original_artist_profile_id") @db.Uuid
+  reassignedFromBookingId String?   @map("reassigned_from_booking_id") @db.Uuid
+  reassignmentCount       Int       @default(0) @map("reassignment_count")
+  reassignedAt            DateTime? @map("reassigned_at") @db.Timestamptz(6)
+
+  /// Payment accounting (price differences)
+  totalPaidInr           Int     @default(0) @map("total_paid_inr")
+  supplementaryOrderId   String? @unique @map("supplementary_order_id")
+  supplementaryPaymentId String? @unique @map("supplementary_payment_id")
+  supplementaryAmountInr Int     @default(0) @map("supplementary_amount_inr")
+  excessAmountInr        Int     @default(0) @map("excess_amount_inr")
+  /// Pending reassignment target while patron pays a price difference.
+  pendingReassignArtistId String? @map("pending_reassign_artist_id") @db.Uuid
+
+  /// Automated Razorpay refunds
+  refundStatus      RefundStatus @default(none) @map("refund_status")
+  refundAmountInr   Int          @default(0) @map("refund_amount_inr")
+  refundRazorpayId  String?      @map("refund_razorpay_id")
+  refundProcessedAt DateTime?    @map("refund_processed_at") @db.Timestamptz(6)
+  refundError       String?      @map("refund_error")
+
   /// Six-digit OTPs minted on payment verify — never returned to the artist.
   arrivalCode       String?     @map("arrival_code") @db.VarChar(6)
   closingCode       String?     @map("closing_code") @db.VarChar(6)
@@ -264,7 +298,9 @@ model Booking {
   @@index([artistProfileId])
   @@index([status])
   @@index([paymentStatus])
+  @@index([refundStatus])
   @@index([payoutStatus])
+  @@index([eventDate])
   @@map("bookings")
 }
 

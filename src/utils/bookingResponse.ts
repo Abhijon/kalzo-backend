@@ -18,6 +18,21 @@ type BookingRow = {
   razorpayOrderId?: string | null;
   razorpayPaymentId?: string | null;
   paidAt?: Date | null;
+  originalArtistProfileId?: string | null;
+  reassignedFromBookingId?: string | null;
+  reassignmentCount?: number;
+  reassignedAt?: Date | null;
+  totalPaidInr?: number;
+  supplementaryOrderId?: string | null;
+  supplementaryPaymentId?: string | null;
+  supplementaryAmountInr?: number;
+  excessAmountInr?: number;
+  pendingReassignArtistId?: string | null;
+  refundStatus?: string;
+  refundAmountInr?: number;
+  refundRazorpayId?: string | null;
+  refundProcessedAt?: Date | null;
+  refundError?: string | null;
   arrivalCode?: string | null;
   closingCode?: string | null;
   arrivalAttempts?: number;
@@ -67,6 +82,7 @@ export function toBookingDto(row: BookingRow, audience: BookingDtoAudience = "cu
   const weekday = weekdayFromDate(row.eventDate);
   const reveal = codeRevealForStatus(row.status);
   const isCustomer = audience === "customer" || audience === "admin";
+  const totalPaidInr = row.totalPaidInr && row.totalPaidInr > 0 ? row.totalPaidInr : row.amountInr;
 
   return {
     id: row.id,
@@ -79,11 +95,22 @@ export function toBookingDto(row: BookingRow, audience: BookingDtoAudience = "cu
     guests: row.guests,
     note: row.note,
     amountInr: row.amountInr,
+    totalPaidInr,
     status: row.status,
     paymentStatus: row.paymentStatus,
     razorpayOrderId: row.razorpayOrderId ?? null,
     razorpayPaymentId: row.razorpayPaymentId ?? null,
     paidAt: row.paidAt ? row.paidAt.toISOString() : null,
+    originalArtistProfileId: row.originalArtistProfileId ?? null,
+    reassignmentCount: row.reassignmentCount ?? 0,
+    reassignedAt: row.reassignedAt ? row.reassignedAt.toISOString() : null,
+    supplementaryAmountInr: row.supplementaryAmountInr ?? 0,
+    excessAmountInr: row.excessAmountInr ?? 0,
+    refundStatus: row.refundStatus ?? "none",
+    refundAmountInr: row.refundAmountInr ?? 0,
+    refundRazorpayId: row.refundRazorpayId ?? null,
+    refundProcessedAt: row.refundProcessedAt ? row.refundProcessedAt.toISOString() : null,
+    refundError: row.refundError ?? null,
     payoutStatus: row.payoutStatus ?? "not_applicable",
     hasVenueVideo: Boolean(row.venueVideoPath),
     venueVideoUrl:

@@ -43,6 +43,23 @@ export function verifyPaymentSignature(input: {
   return crypto.timingSafeEqual(a, b);
 }
 
+/** Verify Razorpay Webhook signature (`x-razorpay-signature`) against raw request body. */
+export function verifyWebhookSignature(
+  rawBody: Buffer | string,
+  signature: string,
+): boolean {
+  const secret = env.RAZORPAY_WEBHOOK_SECRET;
+  if (!secret || !signature) return false;
+  const expected = crypto
+    .createHmac("sha256", secret)
+    .update(rawBody)
+    .digest("hex");
+  const a = Buffer.from(expected, "utf8");
+  const b = Buffer.from(String(signature).trim(), "utf8");
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
 /** Amount for Razorpay Orders API is in paise. */
 export function inrToPaise(amountInr: number): number {
   return Math.round(amountInr) * 100;
