@@ -10,6 +10,7 @@ export type NotifyInput = {
   title: string;
   body: string;
   bookingId?: string | null;
+  conversationId?: string | null;
   data?: Record<string, string>;
 };
 
@@ -27,7 +28,15 @@ function frontendOrigin(): string {
 export function pushPathFor(input: {
   audience?: string;
   bookingId?: string | null;
+  conversationId?: string | null;
+  explicitPath?: string | null;
 }): string {
+  const explicit = input.explicitPath?.trim() || "";
+  if (explicit.startsWith("/")) return explicit;
+
+  const conversationId = input.conversationId?.trim() || "";
+  if (conversationId) return `/conversations/${conversationId}`;
+
   const bookingId = input.bookingId?.trim() || "";
   const audience = (input.audience || "").toLowerCase();
   if (audience === "artist") {
@@ -79,6 +88,8 @@ export async function notifyUser(input: NotifyInput) {
     const path = pushPathFor({
       audience: input.data?.audience,
       bookingId: input.bookingId,
+      conversationId: input.conversationId ?? input.data?.conversationId,
+      explicitPath: input.data?.url || input.data?.path,
     });
     const absoluteLink = `${frontendOrigin()}${path}`;
 
@@ -91,6 +102,12 @@ export async function notifyUser(input: NotifyInput) {
       // Relative for SPA; absolute as fallback when SW/browser only keep `link`
       link: absoluteLink,
       ...(input.bookingId ? { bookingId: input.bookingId } : {}),
+      ...(input.conversationId || input.data?.conversationId
+        ? {
+            conversationId:
+              input.conversationId || input.data?.conversationId || "",
+          }
+        : {}),
       ...(input.data ?? {}),
     };
 

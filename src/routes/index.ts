@@ -12,6 +12,7 @@ import mediaRoutes from "./media/media.routes";
 import paymentRoutes from "./payment/payment.routes";
 import reviewRoutes from "./review/review.routes";
 import notificationRoutes from "./notification/notification.routes";
+import chatRoutes from "./chat/chat.routes";
 
 const router = Router();
 
@@ -24,6 +25,7 @@ router.use("/", bookingRoutes);
 router.use("/", paymentRoutes);
 router.use("/", reviewRoutes);
 router.use("/", notificationRoutes);
+router.use("/", chatRoutes);
 router.use("/", catalogRoutes);
 router.use("/", kycRoutes);
 router.use("/", adminRoutes);
