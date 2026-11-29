@@ -162,7 +162,28 @@ router.get("/bookings", ...customerOnly, bookingController.listMyBookings);
  */
 router.get("/bookings/:id", ...authed, validateParams(uuidParam), bookingController.getBookingById);
 
-/** Patron — reveal arrival/closing OTP for the current stage */
+/**
+ * @swagger
+ * /bookings/{id}/codes:
+ *   get:
+ *     tags: [Bookings]
+ *     summary: Patron — get arrival/closing OTP for the current booking stage
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *     responses:
+ *       200:
+ *         description: Codes for the current stage (or none if not yet revealed)
+ *       400:
+ *         description: Codes not available yet / unpaid
+ *       403:
+ *         description: Not the booking customer
+ *       404:
+ *         description: Booking not found
+ */
 router.get(
   "/bookings/:id/codes",
   ...customerOnly,
@@ -183,7 +204,26 @@ const verifyDiffSchema = z.object({
   signature: z.string().min(1).optional(),
 });
 
-/** Patron — suggested replacement artists after date lock / reject */
+/**
+ * @swagger
+ * /bookings/{id}/alternatives:
+ *   get:
+ *     tags: [Bookings]
+ *     summary: Patron — suggested replacement artists after reject / date lock
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *     responses:
+ *       200:
+ *         description: Alternative artists with price tags
+ *       403:
+ *         description: Not the booking customer
+ *       404:
+ *         description: Booking not found
+ */
 router.get(
   "/bookings/:id/alternatives",
   ...customerOnly,
@@ -191,7 +231,38 @@ router.get(
   bookingController.getAlternatives,
 );
 
-/** Patron — reassign (auto partial refund when cheaper) */
+/**
+ * @swagger
+ * /bookings/{id}/reassign:
+ *   post:
+ *     tags: [Bookings]
+ *     summary: Patron — reassign booking to another artist
+ *     description: Auto partial refund when the new quote is cheaper than amount already paid.
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [targetArtistProfileId]
+ *             properties:
+ *               targetArtistProfileId: { type: string, format: uuid }
+ *     responses:
+ *       200:
+ *         description: Reassigned (or pending price difference)
+ *       400:
+ *         description: Invalid state / target
+ *       403:
+ *         description: Not the booking customer
+ *       404:
+ *         description: Booking or artist not found
+ */
 router.post(
   "/bookings/:id/reassign",
   ...customerOnly,
@@ -200,7 +271,35 @@ router.post(
   bookingController.reassignBooking,
 );
 
-/** Patron — create Razorpay order for price difference */
+/**
+ * @swagger
+ * /bookings/{id}/reassign/pay-difference:
+ *   post:
+ *     tags: [Bookings]
+ *     summary: Patron — create Razorpay order for reassignment price difference
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [targetArtistProfileId]
+ *             properties:
+ *               targetArtistProfileId: { type: string, format: uuid }
+ *     responses:
+ *       200:
+ *         description: Razorpay order for the difference
+ *       400:
+ *         description: No difference due / invalid state
+ *       403:
+ *         description: Not the booking customer
+ */
 router.post(
   "/bookings/:id/reassign/pay-difference",
   ...customerOnly,
@@ -209,7 +308,39 @@ router.post(
   bookingController.payReassignDifference,
 );
 
-/** Patron — verify supplementary difference payment */
+/**
+ * @swagger
+ * /bookings/{id}/reassign/verify-difference:
+ *   post:
+ *     tags: [Bookings]
+ *     summary: Patron — verify supplementary Razorpay payment for reassignment
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               razorpayOrderId: { type: string }
+ *               orderId: { type: string }
+ *               razorpayPaymentId: { type: string }
+ *               paymentId: { type: string }
+ *               razorpaySignature: { type: string }
+ *               signature: { type: string }
+ *     responses:
+ *       200:
+ *         description: Difference verified; booking reassigned
+ *       400:
+ *         description: Invalid signature or payment
+ *       403:
+ *         description: Not the booking customer
+ */
 router.post(
   "/bookings/:id/reassign/verify-difference",
   ...customerOnly,
@@ -218,7 +349,29 @@ router.post(
   bookingController.verifyReassignDifference,
 );
 
-/** Patron — instant full Razorpay refund */
+/**
+ * @swagger
+ * /bookings/{id}/instant-refund:
+ *   post:
+ *     tags: [Bookings]
+ *     summary: Patron — instant full Razorpay refund
+ *     description: Used when artist rejects or date is locked by another booking.
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *     responses:
+ *       200:
+ *         description: Refund initiated
+ *       400:
+ *         description: Not refundable in current state
+ *       403:
+ *         description: Not the booking customer
+ *       409:
+ *         description: Refund already in progress or completed
+ */
 router.post(
   "/bookings/:id/instant-refund",
   ...customerOnly,
@@ -258,8 +411,40 @@ router.post(
 router.get("/artist/bookings", ...artistOnly, bookingController.listArtistBookings);
 
 /**
- * Artist status patches: pending→accepted|rejected, accepted→arrived|rejected, performing→finished.
- * Arrival/closing OTP and venue video use dedicated routes below.
+ * @swagger
+ * /artist/bookings/{id}/status:
+ *   patch:
+ *     tags: [Bookings]
+ *     summary: Artist — update booking status
+ *     description: |
+ *       Allowed transitions include pending→accepted|rejected, accepted→arrived|rejected,
+ *       performing→finished. Accepting a paid booking credits 25% advance to the artist wallet.
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [status]
+ *             properties:
+ *               status:
+ *                 type: string
+ *                 enum: [accepted, rejected, arrived, finished]
+ *     responses:
+ *       200:
+ *         description: Booking status updated
+ *       400:
+ *         description: Invalid transition
+ *       403:
+ *         description: Not the booking artist / unpaid
+ *       409:
+ *         description: Date already locked by another accepted booking
  */
 router.patch(
   "/artist/bookings/:id/status",
@@ -269,6 +454,35 @@ router.patch(
   bookingController.updateBookingStatus,
 );
 
+/**
+ * @swagger
+ * /artist/bookings/{id}/arrival/verify:
+ *   post:
+ *     tags: [Bookings]
+ *     summary: Artist — verify patron arrival OTP
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [code]
+ *             properties:
+ *               code: { type: string, example: "123456" }
+ *     responses:
+ *       200:
+ *         description: Arrival confirmed
+ *       400:
+ *         description: Wrong stage or incorrect OTP
+ *       429:
+ *         description: Too many incorrect attempts
+ */
 router.post(
   "/artist/bookings/:id/arrival/verify",
   ...artistOnly,
@@ -277,6 +491,37 @@ router.post(
   bookingController.verifyArrivalCode,
 );
 
+/**
+ * @swagger
+ * /artist/bookings/{id}/venue-video:
+ *   post:
+ *     tags: [Bookings]
+ *     summary: Artist — submit venue video after arrival
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               path:
+ *                 type: string
+ *                 description: S3 object key from direct upload
+ *               venueVideoPath:
+ *                 type: string
+ *                 description: Alias for path
+ *     responses:
+ *       200:
+ *         description: Venue video saved; booking moves to performing
+ *       400:
+ *         description: Invalid key or wrong stage
+ */
 router.post(
   "/artist/bookings/:id/venue-video",
   ...artistOnly,
@@ -285,6 +530,36 @@ router.post(
   bookingController.submitVenueVideo,
 );
 
+/**
+ * @swagger
+ * /artist/bookings/{id}/closing/verify:
+ *   post:
+ *     tags: [Bookings]
+ *     summary: Artist — verify patron closing OTP and complete the show
+ *     description: On success, booking becomes completed and remaining 75% credits to the artist wallet.
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [code]
+ *             properties:
+ *               code: { type: string, example: "654321" }
+ *     responses:
+ *       200:
+ *         description: Show completed; remaining wallet credit applied
+ *       400:
+ *         description: Wrong stage or incorrect OTP
+ *       429:
+ *         description: Too many incorrect attempts
+ */
 router.post(
   "/artist/bookings/:id/closing/verify",
   ...artistOnly,

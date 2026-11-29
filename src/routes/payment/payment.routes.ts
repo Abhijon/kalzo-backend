@@ -147,6 +147,38 @@ router.get(
   paymentController.getPayment,
 );
 
+/**
+ * @swagger
+ * /bookings/{id}/payment/fail:
+ *   post:
+ *     tags: [Payments]
+ *     summary: Mark an open Razorpay payment attempt as failed/cancelled
+ *     description: |
+ *       Call when Checkout is dismissed or fails so the next Pay click creates a fresh order.
+ *       Reconciles with Razorpay first to avoid losing a payment that already succeeded.
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *     requestBody:
+ *       required: false
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               orderId: { type: string }
+ *               razorpay_order_id: { type: string }
+ *     responses:
+ *       200:
+ *         description: Attempt marked failed, or already paid after reconciliation
+ *       403:
+ *         description: Not the booking customer
+ *       404:
+ *         description: Booking not found
+ */
 router.post(
   "/bookings/:id/payment/fail",
   ...customerOnly,

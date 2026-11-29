@@ -71,7 +71,27 @@ router.get(
   chatController.listMessages,
 );
 
-/** POST /conversations/:id/seen */
+/**
+ * @swagger
+ * /conversations/{id}/seen:
+ *   post:
+ *     tags: [Chat]
+ *     summary: Mark conversation messages as seen by the current participant
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *     responses:
+ *       200:
+ *         description: Seen receipts updated
+ *       403:
+ *         description: Not a participant
+ *       404:
+ *         description: Conversation not found
+ */
 router.post(
   "/conversations/:id/seen",
   ...authed,

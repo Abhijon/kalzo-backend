@@ -137,6 +137,33 @@ router.post("/verify-otp", validate(verifyOtpSchema), authController.verifyOtp);
  *             schema: { $ref: '#/components/schemas/Error' }
  */
 router.get("/me", authenticate, authController.getMe);
+
+/**
+ * @swagger
+ * /me:
+ *   patch:
+ *     tags: [Auth]
+ *     summary: Update the logged-in user's profile fields
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             description: Customer or artist profile fields depending on role
+ *             additionalProperties: true
+ *     responses:
+ *       200:
+ *         description: Updated user + profile
+ *       400:
+ *         description: Invalid body
+ *       401:
+ *         description: Missing, invalid or expired token
+ *       404:
+ *         description: User no longer exists
+ */
 router.patch("/me", authenticate, authController.updateMe);
 
 export default router;

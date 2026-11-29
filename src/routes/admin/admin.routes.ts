@@ -137,7 +137,29 @@ const bookingIdParam = z.object({
   id: z.uuid("Booking id must be a valid UUID"),
 });
 
-/** Manual payout release after show completion (admin settlement tracking). */
+/**
+ * @swagger
+ * /admin/bookings/{id}/release-payout:
+ *   post:
+ *     tags: [Admin]
+ *     summary: Mark booking payout as released (manual settlement tracking)
+ *     description: |
+ *       Sets payoutStatus to released after show completion.
+ *       Does not transfer money itself — use Wallet withdraw flow for artist bank payouts.
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *     responses:
+ *       200:
+ *         description: Payout marked released (idempotent if already released)
+ *       400:
+ *         description: Booking not completed
+ *       404:
+ *         description: Booking not found
+ */
 router.post(
   "/admin/bookings/:id/release-payout",
   ...adminOrArtist,
