@@ -31,13 +31,16 @@ export async function setDayActive(req: Request, res: Response) {
   sendSuccess(res, { day });
 }
 
-/** GET /artists/:id/availability — public Mon–Sun for verified artist */
+/** GET /artists/:id/availability — public Mon–Sun + bookedDates for verified artist */
 export async function listArtistPublicAvailability(req: Request, res: Response) {
   const artist = await artistService.findProfileById(String(req.params.id));
   if (!artist || artist.verificationStatus !== VERIFICATION_STATUS.VERIFIED) {
     throw new ApiError(404, "Artist not found");
   }
 
-  const days = await availabilityService.listPublicWeekdays(artist.id);
-  sendSuccess(res, { artistId: artist.id, days });
+  const [days, bookedDates] = await Promise.all([
+    availabilityService.listPublicWeekdays(artist.id),
+    availabilityService.listBookedDatesForArtist(artist.id),
+  ]);
+  sendSuccess(res, { artistId: artist.id, days, bookedDates });
 }

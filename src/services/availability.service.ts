@@ -1,5 +1,5 @@
 import { prisma } from "../lib/prisma";
-import { WEEKDAY_ORDER, weekdayName } from "../utils/weekdays";
+import { formatDateOnly, WEEKDAY_ORDER, weekdayName } from "../utils/weekdays";
 
 export {
   formatDateOnly,
@@ -10,6 +10,55 @@ export {
   WEEKDAY_NAMES,
   WEEKDAY_ORDER,
 } from "../utils/weekdays";
+
+export const ACCEPTED_BOOKING_STATUSES = [
+  "accepted",
+  "arrived",
+  "arrival_confirmed",
+  "performing",
+  "finished",
+  "completed",
+] as const;
+
+/** Return YYYY-MM-DD strings for dates with accepted/active bookings for an artist (today onwards). */
+export async function listBookedDatesForArtist(artistProfileId: string): Promise<string[]> {
+  const map = await listBookedDatesForArtists([artistProfileId]);
+  return map.get(artistProfileId) ?? [];
+}
+
+/** Batch-fetch booked YYYY-MM-DD dates for multiple artists in one DB query. */
+export async function listBookedDatesForArtists(
+  artistProfileIds: string[],
+): Promise<Map<string, string[]>> {
+  const result = new Map<string, string[]>();
+  if (!artistProfileIds.length) return result;
+
+  const nowIst = new Date(Date.now() + 330 * 60000);
+  const todayUtc = new Date(
+    Date.UTC(nowIst.getUTCFullYear(), nowIst.getUTCMonth(), nowIst.getUTCDate()),
+  );
+
+  const rows = await prisma.booking.findMany({
+    where: {
+      artistProfileId: { in: artistProfileIds },
+      eventDate: { gte: todayUtc },
+      status: { in: [...ACCEPTED_BOOKING_STATUSES] },
+    },
+    select: { artistProfileId: true, eventDate: true },
+    orderBy: { eventDate: "asc" },
+  });
+
+  for (const r of rows) {
+    const iso = formatDateOnly(r.eventDate);
+    const list = result.get(r.artistProfileId);
+    if (list) {
+      if (!list.includes(iso)) list.push(iso);
+    } else {
+      result.set(r.artistProfileId, [iso]);
+    }
+  }
+  return result;
+}
 
 /** Ensure all 7 weekdays exist for an artist (default inactive). */
 export async function ensureWeekdays(artistProfileId: string) {

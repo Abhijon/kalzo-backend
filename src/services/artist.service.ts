@@ -252,6 +252,25 @@ export async function listProfiles(opts: {
         },
       });
     }
+    if (opts.date) {
+      and.push({
+        bookings: {
+          none: {
+            eventDate: opts.date,
+            status: {
+              in: [
+                "accepted",
+                "arrived",
+                "arrival_confirmed",
+                "performing",
+                "finished",
+                "completed",
+              ],
+            },
+          },
+        },
+      });
+    }
   }
 
   const where: Prisma.ArtistProfileWhereInput = and.length ? { AND: and } : {};
