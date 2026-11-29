@@ -407,6 +407,8 @@ function assertPatronSelfServe(booking: {
   status: string;
   paymentStatus: string;
   refundStatus?: string;
+  totalPaidInr?: number;
+  amountInr?: number;
 }, userId: string) {
   if (booking.customerUserId !== userId) throw new ApiError(404, "Booking not found");
   if (booking.paymentStatus !== PAYMENT_STATUS.PAID) {
@@ -418,8 +420,18 @@ function assertPatronSelfServe(booking: {
   if (!okStatus) {
     throw new ApiError(400, `Booking status "${booking.status}" is not eligible for self-serve`);
   }
-  if ((booking.refundStatus ?? REFUND_STATUS.NONE) !== REFUND_STATUS.NONE) {
-    throw new ApiError(409, "A refund has already been processed for this booking");
+  // A full refund ends the cycle. Partial difference refunds still have active secured funds
+  // and must be allowed to continue reassigning or refunding until fully settled.
+  if (
+    (booking.refundStatus ?? REFUND_STATUS.NONE) === REFUND_STATUS.REFUNDED ||
+    booking.status === BOOKING_STATUS.CANCELLED
+  ) {
+    throw new ApiError(409, "A full refund has already been processed for this booking");
+  }
+  const remainingPaid =
+    booking.totalPaidInr && booking.totalPaidInr > 0 ? booking.totalPaidInr : (booking.amountInr ?? 0);
+  if (remainingPaid <= 0) {
+    throw new ApiError(409, "No remaining balance on this booking to reassign or refund");
   }
 }
 
@@ -534,14 +546,15 @@ export async function reassignBooking(req: Request, res: Response) {
       throw err;
     }
 
+    const newCumulativeRefund = (booking.refundAmountInr || 0) + refundAmount;
     const updated = await bookingService.updateBookingFields(booking.id, {
       artist: { connect: { id: artist.id } },
       status: BOOKING_STATUS.PENDING,
       amountInr: quote.totalRateInr,
       totalPaidInr: quote.totalRateInr,
-      excessAmountInr: refundAmount,
+      excessAmountInr: (booking.excessAmountInr || 0) + refundAmount,
       refundStatus: REFUND_STATUS.PARTIAL_REFUNDED,
-      refundAmountInr: refundAmount,
+      refundAmountInr: newCumulativeRefund,
       refundRazorpayId: refundId,
       refundProcessedAt: new Date(),
       refundError: null,
@@ -561,6 +574,7 @@ export async function reassignBooking(req: Request, res: Response) {
       refundedDifference: true,
       requiresPayment: false,
       refundAmountInr: refundAmount,
+      cumulativeRefundInr: newCumulativeRefund,
       refundRazorpayId: refundId,
       booking: toBookingDto(updated, "customer"),
     });
@@ -572,6 +586,7 @@ export async function reassignBooking(req: Request, res: Response) {
     artist: { connect: { id: artist.id } },
     status: BOOKING_STATUS.PENDING,
     amountInr: quote.totalRateInr,
+    totalPaidInr: quote.totalRateInr,
     originalArtistProfileId: originalArtistId,
     reassignmentCount: { increment: 1 },
     reassignedAt: new Date(),
@@ -721,11 +736,18 @@ export async function instantRefund(req: Request, res: Response) {
     throw new ApiError(400, "No Razorpay payment on this booking");
   }
 
-  // Optimistic lock: only first caller proceeds
+  // Optimistic lock: only first caller proceeds.
+  // Allow bookings with partial_refunded or failed refundStatus to complete full refund.
   const claimed = await prisma.booking.updateMany({
     where: {
       id: booking.id,
-      refundStatus: REFUND_STATUS.NONE,
+      refundStatus: {
+        in: [
+          REFUND_STATUS.NONE,
+          REFUND_STATUS.PARTIAL_REFUNDED,
+          REFUND_STATUS.FAILED,
+        ],
+      },
       status: { in: [BOOKING_STATUS.ARTIST_UNAVAILABLE, BOOKING_STATUS.REJECTED] },
     },
     data: {
@@ -739,9 +761,28 @@ export async function instantRefund(req: Request, res: Response) {
 
   let refundId: string;
   try {
+    // If a supplementary payment was captured during an earlier upgrade, refund it as well
+    if (booking.supplementaryPaymentId && (booking.supplementaryAmountInr || 0) > 0) {
+      try {
+        await paymentService.executeInstantRazorpayRefund({
+          razorpayPaymentId: booking.supplementaryPaymentId,
+          amountInr: booking.supplementaryAmountInr!,
+          notes: {
+            bookingId: booking.id,
+            reason: "patron_instant_cancellation_supplementary",
+          },
+        });
+      } catch (suppErr) {
+        console.error("[refund] supplementary payment refund error", suppErr);
+      }
+    }
+
+    const suppAmt = booking.supplementaryPaymentId ? (booking.supplementaryAmountInr || 0) : 0;
+    const mainRefundAmount = Math.max(1, amountInr - suppAmt);
+
     const refund = await paymentService.executeInstantRazorpayRefund({
       razorpayPaymentId: booking.razorpayPaymentId,
-      amountInr,
+      amountInr: mainRefundAmount,
       notes: {
         bookingId: booking.id,
         reason: "patron_instant_cancellation",
@@ -756,10 +797,12 @@ export async function instantRefund(req: Request, res: Response) {
     throw err;
   }
 
+  const newCumulativeRefund = (booking.refundAmountInr || 0) + amountInr;
   const updated = await bookingService.updateBookingFields(booking.id, {
     status: BOOKING_STATUS.CANCELLED,
     refundStatus: REFUND_STATUS.REFUNDED,
-    refundAmountInr: amountInr,
+    refundAmountInr: newCumulativeRefund,
+    totalPaidInr: 0,
     refundRazorpayId: refundId,
     refundProcessedAt: new Date(),
     refundError: null,
@@ -770,6 +813,7 @@ export async function instantRefund(req: Request, res: Response) {
     success: true,
     refundId,
     amountInr,
+    cumulativeRefundInr: newCumulativeRefund,
     booking: toBookingDto(updated, "customer"),
   });
 }

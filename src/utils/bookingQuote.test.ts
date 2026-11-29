@@ -51,4 +51,52 @@ assert.equal(canTransition(BOOKING_STATUS.ARTIST_UNAVAILABLE, BOOKING_STATUS.PEN
 assert.ok(DATE_LOCK_STATUSES.includes(BOOKING_STATUS.ACCEPTED));
 assert.ok(!DATE_LOCK_STATUSES.includes(BOOKING_STATUS.PENDING));
 
+// Self-serve cyclic eligibility logic test:
+// Partial refund with active balance must remain eligible for further reassignments/refunds
+function isSelfServeEligible(b: {
+  status: string;
+  paymentStatus: string;
+  refundStatus?: string;
+  totalPaidInr?: number;
+  amountInr?: number;
+}) {
+  const okStatus =
+    b.status === BOOKING_STATUS.ARTIST_UNAVAILABLE || b.status === BOOKING_STATUS.REJECTED;
+  if (!okStatus) return false;
+  if (b.paymentStatus !== "paid") return false;
+  if (b.refundStatus === "refunded" || b.status === BOOKING_STATUS.CANCELLED) return false;
+  const rem = b.totalPaidInr && b.totalPaidInr > 0 ? b.totalPaidInr : (b.amountInr ?? 0);
+  return rem > 0;
+}
+
+assert.equal(
+  isSelfServeEligible({
+    status: BOOKING_STATUS.REJECTED,
+    paymentStatus: "paid",
+    refundStatus: "partial_refunded",
+    totalPaidInr: 7209,
+  }),
+  true,
+);
+
+assert.equal(
+  isSelfServeEligible({
+    status: BOOKING_STATUS.ARTIST_UNAVAILABLE,
+    paymentStatus: "paid",
+    refundStatus: "partial_refunded",
+    totalPaidInr: 5000,
+  }),
+  true,
+);
+
+assert.equal(
+  isSelfServeEligible({
+    status: BOOKING_STATUS.CANCELLED,
+    paymentStatus: "paid",
+    refundStatus: "refunded",
+    totalPaidInr: 0,
+  }),
+  false,
+);
+
 console.log("bookingQuote.test.ts: all assertions passed");

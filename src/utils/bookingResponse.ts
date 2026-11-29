@@ -86,7 +86,11 @@ export function toBookingDto(row: BookingRow, audience: BookingDtoAudience = "cu
   const platformFeeInr = row.platformFeeInr ?? 0;
   const chargeInr = row.amountInr + platformFeeInr;
   const totalPaidInr =
-    row.totalPaidInr && row.totalPaidInr > 0 ? row.totalPaidInr : chargeInr;
+    row.refundStatus === "refunded"
+      ? 0
+      : row.totalPaidInr && row.totalPaidInr > 0
+        ? row.totalPaidInr
+        : chargeInr;
 
   return {
     id: row.id,
