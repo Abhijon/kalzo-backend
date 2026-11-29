@@ -112,8 +112,27 @@ export function createBooking(data: BookingCreateInput) {
   });
 }
 
-export function findBookingById(id: string) {
-  return prisma.booking.findUnique({ where: { id }, select: bookingSelect });
+export async function findBookingById(id: string) {
+  const booking = await prisma.booking.findUnique({ where: { id }, select: bookingSelect });
+  if (!booking) return null;
+
+  // Auto-reconcile date-lock if pending + paid but artist already locked by another accepted booking
+  if (booking.status === "pending" && booking.paymentStatus === PAYMENT_STATUS.PAID) {
+    const blocking = await countBlockingBookingsForDate(
+      booking.artistProfileId,
+      booking.eventDate,
+      booking.id,
+    );
+    if (blocking > 0) {
+      return prisma.booking.update({
+        where: { id: booking.id },
+        data: { status: BOOKING_STATUS.ARTIST_UNAVAILABLE },
+        select: bookingSelect,
+      });
+    }
+  }
+
+  return booking;
 }
 
 export async function listCustomerBookings(
@@ -121,7 +140,7 @@ export async function listCustomerBookings(
   opts: { limit: number; offset: number },
 ) {
   const where = { customerUserId };
-  const [bookings, totalCount] = await Promise.all([
+  const [rawBookings, totalCount] = await Promise.all([
     prisma.booking.findMany({
       where,
       orderBy: { createdAt: "desc" },
@@ -131,6 +150,28 @@ export async function listCustomerBookings(
     }),
     prisma.booking.count({ where }),
   ]);
+
+  // Self-heal any pending paid bookings whose artist+date was locked by another booking
+  const bookings = await Promise.all(
+    rawBookings.map(async (b) => {
+      if (b.status === "pending" && b.paymentStatus === PAYMENT_STATUS.PAID) {
+        const blocking = await countBlockingBookingsForDate(
+          b.artistProfileId,
+          b.eventDate,
+          b.id,
+        );
+        if (blocking > 0) {
+          await prisma.booking.update({
+            where: { id: b.id },
+            data: { status: BOOKING_STATUS.ARTIST_UNAVAILABLE },
+          });
+          return { ...b, status: BOOKING_STATUS.ARTIST_UNAVAILABLE };
+        }
+      }
+      return b;
+    }),
+  );
+
   return { bookings, totalCount };
 }
 
@@ -345,20 +386,28 @@ function venueCityFromBooking(booking: {
   return booking.artist?.baseCity?.trim() || "";
 }
 
-export async function findAlternativeArtists(bookingId: string) {
+export type AlternativeFilters = {
+  q?: string;
+  discipline?: string;
+};
+
+export async function findAlternativeArtists(
+  bookingId: string,
+  filters?: AlternativeFilters,
+) {
   const booking = await findBookingById(bookingId);
   if (!booking) return null;
 
   const totalPaid = booking.totalPaidInr > 0 ? booking.totalPaidInr : booking.amountInr;
   const city = venueCityFromBooking(booking);
   const weekday = weekdayFromDate(booking.eventDate);
-  const discipline = booking.artist.discipline;
+  const originalDiscipline = (booking.artist.discipline || "").trim();
 
+  // Fetch all verified artists active on that weekday (excluding original artist)
   const candidates = await prisma.artistProfile.findMany({
     where: {
       id: { not: booking.artistProfileId },
       verificationStatus: VERIFICATION_STATUS.VERIFIED,
-      ...(discipline ? { discipline } : {}),
       availabilityWeekdays: {
         some: { weekday, isActive: true },
       },
@@ -378,17 +427,22 @@ export async function findAlternativeArtists(bookingId: string) {
       baseCity: true,
       user: { select: { id: true, email: true } },
     },
-    take: 40,
+    take: 60,
   });
 
-  const alternatives = [];
+  const rawAlternatives = [];
   for (const artist of candidates) {
     const blocking = await countBlockingBookingsForDate(artist.id, booking.eventDate);
     if (blocking > 0) continue;
     try {
       const quote = quoteArtistForVenue(artist, { city, quantity: 1 });
       const { priceDiffInr, priceTag } = priceDiffTag(quote.totalRateInr, totalPaid);
-      alternatives.push({
+      const isSameArt = Boolean(
+        originalDiscipline &&
+          artist.discipline &&
+          artist.discipline.toLowerCase() === originalDiscipline.toLowerCase(),
+      );
+      rawAlternatives.push({
         artistProfileId: artist.id,
         stageName: artist.stageName,
         discipline: artist.discipline,
@@ -402,14 +456,58 @@ export async function findAlternativeArtists(bookingId: string) {
         totalRateInr: quote.totalRateInr,
         priceDiffInr,
         priceTag,
+        isSameArt,
       });
     } catch {
       // skip unpriced artists
     }
   }
 
-  alternatives.sort((a, b) => a.totalRateInr - b.totalRateInr);
-  return { booking, totalPaidInr: totalPaid, venueCity: city, alternatives };
+  // Filter by search query q if provided
+  let filtered = rawAlternatives;
+  const q = (filters?.q || "").trim().toLowerCase();
+  if (q) {
+    filtered = filtered.filter((a) => {
+      const name = (a.stageName || "").toLowerCase();
+      const disc = (a.discipline || "").toLowerCase();
+      const sub = (a.subcategory || "").toLowerCase();
+      const bCity = (a.baseCity || "").toLowerCase();
+      return name.includes(q) || disc.includes(q) || sub.includes(q) || bCity.includes(q);
+    });
+  }
+
+  // Filter by discipline if specified and not "all"
+  const discFilter = (filters?.discipline || "").trim().toLowerCase();
+  if (discFilter && discFilter !== "all") {
+    if (discFilter === "same_art") {
+      filtered = filtered.filter((a) => a.isSameArt);
+    } else {
+      filtered = filtered.filter((a) => (a.discipline || "").toLowerCase() === discFilter);
+    }
+  }
+
+  // Sort: Same art preference first, then by totalRateInr ascending
+  filtered.sort((a, b) => {
+    if (a.isSameArt && !b.isSameArt) return -1;
+    if (!a.isSameArt && b.isSameArt) return 1;
+    return a.totalRateInr - b.totalRateInr;
+  });
+
+  const sameArtCount = rawAlternatives.filter((a) => a.isSameArt).length;
+  const availableDisciplines = Array.from(
+    new Set(rawAlternatives.map((a) => a.discipline).filter(Boolean) as string[]),
+  );
+
+  return {
+    booking,
+    totalPaidInr: totalPaid,
+    venueCity: city,
+    originalDiscipline,
+    sameArtCount,
+    totalCount: rawAlternatives.length,
+    availableDisciplines,
+    alternatives: filtered,
+  };
 }
 
 export { REFUND_STATUS, BOOKING_STATUS, PAYMENT_STATUS };

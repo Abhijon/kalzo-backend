@@ -398,13 +398,20 @@ export async function getAlternatives(req: Request, res: Response) {
   if (!booking) throw new ApiError(404, "Booking not found");
   assertPatronSelfServe(booking, req.user!.id);
 
-  const result = await bookingService.findAlternativeArtists(booking.id);
+  const q = req.query.q != null ? String(req.query.q).trim() : undefined;
+  const discipline = req.query.discipline != null ? String(req.query.discipline).trim() : undefined;
+
+  const result = await bookingService.findAlternativeArtists(booking.id, { q, discipline });
   if (!result) throw new ApiError(404, "Booking not found");
 
   sendSuccess(res, {
     bookingId: booking.id,
     totalPaidInr: result.totalPaidInr,
     venueCity: result.venueCity,
+    originalDiscipline: result.originalDiscipline,
+    sameArtCount: result.sameArtCount,
+    totalCount: result.totalCount,
+    availableDisciplines: result.availableDisciplines,
     reassignmentCount: booking.reassignmentCount ?? 0,
     alternatives: result.alternatives.map((a) => ({
       ...a,
