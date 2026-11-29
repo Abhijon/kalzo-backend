@@ -168,6 +168,62 @@ router.get(
   bookingController.getBookingCodes,
 );
 
+const reassignSchema = z.object({
+  targetArtistProfileId: z.uuid(),
+});
+
+const verifyDiffSchema = z.object({
+  razorpayOrderId: z.string().min(1).optional(),
+  orderId: z.string().min(1).optional(),
+  razorpayPaymentId: z.string().min(1).optional(),
+  paymentId: z.string().min(1).optional(),
+  razorpaySignature: z.string().min(1).optional(),
+  signature: z.string().min(1).optional(),
+});
+
+/** Patron — suggested replacement artists after date lock / reject */
+router.get(
+  "/bookings/:id/alternatives",
+  ...customerOnly,
+  validateParams(uuidParam),
+  bookingController.getAlternatives,
+);
+
+/** Patron — reassign (auto partial refund when cheaper) */
+router.post(
+  "/bookings/:id/reassign",
+  ...customerOnly,
+  validateParams(uuidParam),
+  validate(reassignSchema),
+  bookingController.reassignBooking,
+);
+
+/** Patron — create Razorpay order for price difference */
+router.post(
+  "/bookings/:id/reassign/pay-difference",
+  ...customerOnly,
+  validateParams(uuidParam),
+  validate(reassignSchema),
+  bookingController.payReassignDifference,
+);
+
+/** Patron — verify supplementary difference payment */
+router.post(
+  "/bookings/:id/reassign/verify-difference",
+  ...customerOnly,
+  validateParams(uuidParam),
+  validate(verifyDiffSchema),
+  bookingController.verifyReassignDifference,
+);
+
+/** Patron — instant full Razorpay refund */
+router.post(
+  "/bookings/:id/instant-refund",
+  ...customerOnly,
+  validateParams(uuidParam),
+  bookingController.instantRefund,
+);
+
 /**
  * @swagger
  * /artist/bookings:

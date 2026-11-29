@@ -60,6 +60,13 @@ async function markBookingPaidAtomic(input: {
   paymentId: string;
 }): Promise<{ booking: BookingRow; alreadyPaid: boolean }> {
   const codes = newBookingCodes();
+  const prior = await prisma.booking.findUnique({
+    where: { id: input.bookingId },
+    select: { amountInr: true, totalPaidInr: true },
+  });
+  const totalPaidInr =
+    prior && prior.totalPaidInr > 0 ? prior.totalPaidInr : prior?.amountInr ?? 0;
+
   const updated = await prisma.booking.updateMany({
     where: {
       id: input.bookingId,
@@ -72,6 +79,7 @@ async function markBookingPaidAtomic(input: {
       razorpayOrderId: input.orderId,
       razorpayPaymentId: input.paymentId,
       paidAt: new Date(),
+      totalPaidInr,
       arrivalCode: codes.arrival,
       closingCode: codes.closing,
       arrivalAttempts: 0,
@@ -92,7 +100,75 @@ async function markBookingPaidAtomic(input: {
     throw new ApiError(409, "Could not mark booking as paid (concurrent update)");
   }
 
-  return { booking: latest, alreadyPaid: false };
+  // Late payment race: date already locked by another accepted booking.
+  const locked = await applyLatePaymentDateLockInline(input.bookingId);
+  return { booking: locked ?? latest, alreadyPaid: false };
+}
+
+/** Inline late-lock to avoid circular import with booking.service. */
+async function applyLatePaymentDateLockInline(
+  bookingId: string,
+): Promise<BookingRow | null> {
+  const booking = await prisma.booking.findUnique({
+    where: { id: bookingId },
+    select: {
+      id: true,
+      artistProfileId: true,
+      eventDate: true,
+      status: true,
+      paymentStatus: true,
+    },
+  });
+  if (!booking || booking.paymentStatus !== PAYMENT_STATUS.PAID) return null;
+  if (booking.status !== "pending") return null;
+
+  const lockedCount = await prisma.booking.count({
+    where: {
+      artistProfileId: booking.artistProfileId,
+      eventDate: booking.eventDate,
+      id: { not: bookingId },
+      status: {
+        in: ["accepted", "arrived", "arrival_confirmed", "performing", "finished"],
+      },
+    },
+  });
+  if (lockedCount <= 0) return null;
+
+  return prisma.booking.update({
+    where: { id: bookingId },
+    data: { status: "artist_unavailable" },
+    select: bookingSelect,
+  });
+}
+
+/** Instant Razorpay refund (partial or full). */
+export async function executeInstantRazorpayRefund(input: {
+  razorpayPaymentId: string;
+  amountInr: number;
+  notes?: Record<string, string>;
+}): Promise<{ id: string }> {
+  if (!input.razorpayPaymentId) {
+    throw new ApiError(400, "No Razorpay payment to refund");
+  }
+  if (!input.amountInr || input.amountInr < 1) {
+    throw new ApiError(400, "Refund amount must be at least ₹1");
+  }
+  const rzp = getRazorpayClient();
+  try {
+    const refund = (await rzp.payments.refund(input.razorpayPaymentId, {
+      amount: inrToPaise(input.amountInr),
+      notes: input.notes ?? {},
+    })) as { id: string };
+    return { id: String(refund.id) };
+  } catch (err: unknown) {
+    const message =
+      err && typeof err === "object" && "error" in err
+        ? String((err as { error?: { description?: string } }).error?.description ?? err)
+        : err instanceof Error
+          ? err.message
+          : "Razorpay refund failed";
+    throw new ApiError(502, message);
+  }
 }
 
 /**
