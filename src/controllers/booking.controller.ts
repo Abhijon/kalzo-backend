@@ -410,8 +410,10 @@ export async function getAlternatives(req: Request, res: Response) {
     venueCity: result.venueCity,
     originalDiscipline: result.originalDiscipline,
     sameArtCount: result.sameArtCount,
+    fallbackToAll: result.fallbackToAll,
     totalCount: result.totalCount,
     availableDisciplines: result.availableDisciplines,
+    catalogDisciplines: result.catalogDisciplines,
     reassignmentCount: booking.reassignmentCount ?? 0,
     alternatives: result.alternatives.map((a) => ({
       ...a,

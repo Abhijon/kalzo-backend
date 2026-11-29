@@ -403,32 +403,38 @@ export async function findAlternativeArtists(
   const weekday = weekdayFromDate(booking.eventDate);
   const originalDiscipline = (booking.artist.discipline || "").trim();
 
-  // Fetch all verified artists active on that weekday (excluding original artist)
-  const candidates = await prisma.artistProfile.findMany({
-    where: {
-      id: { not: booking.artistProfileId },
-      verificationStatus: VERIFICATION_STATUS.VERIFIED,
-      availabilityWeekdays: {
-        some: { weekday, isActive: true },
+  // Fetch all verified artists active on that weekday (excluding original artist) + full catalog
+  const [candidates, catalogArtForms] = await Promise.all([
+    prisma.artistProfile.findMany({
+      where: {
+        id: { not: booking.artistProfileId },
+        verificationStatus: VERIFICATION_STATUS.VERIFIED,
+        availabilityWeekdays: {
+          some: { weekday, isActive: true },
+        },
       },
-    },
-    select: {
-      id: true,
-      stageName: true,
-      discipline: true,
-      subcategory: true,
-      photoPath: true,
-      rateInr: true,
-      pricingUnit: true,
-      travelSetting: true,
-      travelChargeInr: true,
-      stayChargeInr: true,
-      cityRates: true,
-      baseCity: true,
-      user: { select: { id: true, email: true } },
-    },
-    take: 60,
-  });
+      select: {
+        id: true,
+        stageName: true,
+        discipline: true,
+        subcategory: true,
+        photoPath: true,
+        rateInr: true,
+        pricingUnit: true,
+        travelSetting: true,
+        travelChargeInr: true,
+        stayChargeInr: true,
+        cityRates: true,
+        baseCity: true,
+        user: { select: { id: true, email: true } },
+      },
+      take: 60,
+    }),
+    prisma.artForm.findMany({
+      orderBy: { sortOrder: "asc" },
+      select: { type: true },
+    }),
+  ]);
 
   const rawAlternatives = [];
   for (const artist of candidates) {
@@ -476,11 +482,20 @@ export async function findAlternativeArtists(
     });
   }
 
+  const sameArtCount = rawAlternatives.filter((a) => a.isSameArt).length;
+  let fallbackToAll = false;
+
   // Filter by discipline if specified and not "all"
   const discFilter = (filters?.discipline || "").trim().toLowerCase();
   if (discFilter && discFilter !== "all") {
     if (discFilter === "same_art") {
-      filtered = filtered.filter((a) => a.isSameArt);
+      if (sameArtCount > 0) {
+        filtered = filtered.filter((a) => a.isSameArt);
+      } else {
+        // Fallback: no other artist of the exact same craft is available on this date,
+        // so we gracefully show all verified available artists rather than an empty list
+        fallbackToAll = true;
+      }
     } else {
       filtered = filtered.filter((a) => (a.discipline || "").toLowerCase() === discFilter);
     }
@@ -493,7 +508,6 @@ export async function findAlternativeArtists(
     return a.totalRateInr - b.totalRateInr;
   });
 
-  const sameArtCount = rawAlternatives.filter((a) => a.isSameArt).length;
   const availableDisciplines = Array.from(
     new Set(rawAlternatives.map((a) => a.discipline).filter(Boolean) as string[]),
   );
@@ -504,8 +518,10 @@ export async function findAlternativeArtists(
     venueCity: city,
     originalDiscipline,
     sameArtCount,
+    fallbackToAll,
     totalCount: rawAlternatives.length,
     availableDisciplines,
+    catalogDisciplines: catalogArtForms.map((af) => af.type),
     alternatives: filtered,
   };
 }
