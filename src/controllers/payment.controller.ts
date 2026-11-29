@@ -55,11 +55,26 @@ export async function createPaymentOrder(req: Request, res: Response) {
     return;
   }
 
+  const forceNew = Boolean(req.body && req.body.forceNew);
   const order = await paymentService.createPaymentOrder({
     bookingId,
     customerUserId: req.user!.id,
     idempotencyKey,
+    forceNew,
   });
+
+  if (order.alreadyPaid || order.paymentStatus === "paid") {
+    const paidBooking = await paymentService.getPaymentStatus({
+      bookingId,
+      customerUserId: req.user!.id,
+    });
+    sendSuccess(res, {
+      message: "Booking is already paid.",
+      ...order,
+      booking: toBookingDto(paidBooking, "customer"),
+    });
+    return;
+  }
 
   sendSuccess(
     res,
@@ -121,5 +136,35 @@ export async function getPayment(req: Request, res: Response) {
     razorpayPaymentId: booking.razorpayPaymentId,
     paidAt: booking.paidAt ? booking.paidAt.toISOString() : null,
     booking: toBookingDto(booking, "customer"),
+  });
+}
+
+const failSchema = z.object({
+  razorpay_order_id: z.string().trim().min(1).optional(),
+});
+
+/** POST /bookings/:id/payment/fail */
+export async function failPaymentAttempt(req: Request, res: Response) {
+  const bookingId = String(req.params.id);
+  const parsed = failSchema.safeParse(req.body ?? {});
+  const orderId = parsed.success ? parsed.data.razorpay_order_id : undefined;
+
+  const result = await paymentService.markPaymentAttemptEnded({
+    bookingId,
+    customerUserId: req.user!.id,
+    orderId,
+  });
+
+  if (result.alreadyPaid) {
+    void bookingNotify.notifyArtistBookingPaid(bookingId);
+  }
+
+  sendSuccess(res, {
+    message: result.alreadyPaid
+      ? "Payment was already captured."
+      : "Payment attempt cleared. Ready for a new order.",
+    alreadyPaid: result.alreadyPaid,
+    paymentStatus: result.booking.paymentStatus,
+    booking: toBookingDto(result.booking, "customer"),
   });
 }

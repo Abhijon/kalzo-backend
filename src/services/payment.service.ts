@@ -10,6 +10,7 @@ import { ApiError } from "../utils/apiError";
 import { newBookingCodes } from "../utils/bookingCodes";
 import { PAYMENT_STATUS } from "../utils/paymentStatus";
 import { bookingSelect } from "./booking.service";
+import * as bookingNotify from "./bookingNotify.service";
 
 const payableStatuses = ["pending", "accepted"] as const;
 
@@ -44,23 +45,122 @@ export type CreateOrderResult = {
   amountInr: number;
   amountPaise: number;
   currency: "INR";
-  keyId: string;
+  keyId: string | null;
   orderId: string;
   paymentStatus: PaymentStatus;
   reused: boolean;
+  alreadyPaid?: boolean;
 };
 
+type BookingRow = Prisma.BookingGetPayload<{ select: typeof bookingSelect }>;
+
+async function markBookingPaidAtomic(input: {
+  bookingId: string;
+  orderId: string;
+  paymentId: string;
+}): Promise<{ booking: BookingRow; alreadyPaid: boolean }> {
+  const codes = newBookingCodes();
+  const updated = await prisma.booking.updateMany({
+    where: {
+      id: input.bookingId,
+      paymentStatus: {
+        in: [PAYMENT_STATUS.UNPAID, PAYMENT_STATUS.CREATED, PAYMENT_STATUS.FAILED],
+      },
+    },
+    data: {
+      paymentStatus: PAYMENT_STATUS.PAID,
+      razorpayOrderId: input.orderId,
+      razorpayPaymentId: input.paymentId,
+      paidAt: new Date(),
+      arrivalCode: codes.arrival,
+      closingCode: codes.closing,
+      arrivalAttempts: 0,
+      closingAttempts: 0,
+    },
+  });
+
+  const latest = await prisma.booking.findUnique({
+    where: { id: input.bookingId },
+    select: bookingSelect,
+  });
+  if (!latest) throw new ApiError(404, "Booking not found");
+
+  if (updated.count === 0) {
+    if (latest.paymentStatus === PAYMENT_STATUS.PAID) {
+      return { booking: latest, alreadyPaid: true };
+    }
+    throw new ApiError(409, "Could not mark booking as paid (concurrent update)");
+  }
+
+  return { booking: latest, alreadyPaid: false };
+}
+
 /**
- * Create (or reuse) a Razorpay order for a booking.
- * Idempotency:
- * - Already paid → 409 from assert (caller may short-circuit)
- * - Same Idempotency-Key → return existing order
- * - Existing open razorpayOrderId on booking → reuse, do not create another charge order
+ * Check Razorpay directly for any captured/authorized payment on an existing order.
+ * Prevents double-charging if the customer's network dropped before /verify finished.
+ */
+export async function reconcileOrderWithRazorpay(
+  booking: BookingRow,
+): Promise<{ paid: boolean; booking: BookingRow }> {
+  if (booking.paymentStatus === PAYMENT_STATUS.PAID) {
+    return { paid: true, booking };
+  }
+  if (!booking.razorpayOrderId) {
+    return { paid: false, booking };
+  }
+
+  try {
+    const rzp = getRazorpayClient();
+    const payments = (await rzp.orders.fetchPayments(booking.razorpayOrderId)) as {
+      items?: Array<{ id: string; status: string; amount?: number; currency?: string }>;
+    };
+    const items = Array.isArray(payments?.items) ? payments.items : [];
+    const captured = items.find((p) => p.status === "captured");
+    if (captured) {
+      const res = await markBookingPaidAtomic({
+        bookingId: booking.id,
+        orderId: booking.razorpayOrderId,
+        paymentId: String(captured.id),
+      });
+      if (!res.alreadyPaid) {
+        void bookingNotify.notifyArtistBookingPaid(booking.id);
+      }
+      return { paid: true, booking: res.booking };
+    }
+
+    const authorized = items.find((p) => p.status === "authorized");
+    if (authorized) {
+      const amountPaise = inrToPaise(booking.amountInr);
+      await rzp.payments.capture(String(authorized.id), amountPaise, "INR");
+      const res = await markBookingPaidAtomic({
+        bookingId: booking.id,
+        orderId: booking.razorpayOrderId,
+        paymentId: String(authorized.id),
+      });
+      if (!res.alreadyPaid) {
+        void bookingNotify.notifyArtistBookingPaid(booking.id);
+      }
+      return { paid: true, booking: res.booking };
+    }
+  } catch {
+    // Best-effort reconciliation; caller decides whether to proceed.
+  }
+
+  return { paid: false, booking };
+}
+
+/**
+ * Create (or idempotently reuse) a Razorpay order for a booking.
+ * - Already paid (or reconciled as paid on Razorpay) → short-circuit with alreadyPaid: true
+ * - Same Idempotency-Key (and !forceNew) → return existing order
+ * - New Idempotency-Key or forceNew (e.g. retry after cancel/failure) → reconcile old order first,
+ *   then create a fresh Razorpay order so cancelled/failed intents are never reused.
  */
 export async function createPaymentOrder(input: {
   bookingId: string;
   customerUserId: string;
   idempotencyKey: string;
+  forceNew?: boolean;
 }): Promise<CreateOrderResult> {
   const key = input.idempotencyKey.trim();
   if (key.length < 8 || key.length > 128) {
@@ -83,11 +183,12 @@ export async function createPaymentOrder(input: {
     throw new ApiError(409, "Idempotency-Key was already used for another booking");
   }
 
-  // Reuse existing order for this booking (same key or open order)
+  // Exact idempotent retry of the same request (same key, not forcing a new order)
   if (
+    !input.forceNew &&
     booking!.razorpayOrderId &&
-    (booking!.paymentStatus === PAYMENT_STATUS.CREATED ||
-      booking!.paymentIdempotencyKey === key)
+    booking!.paymentIdempotencyKey === key &&
+    booking!.paymentStatus === PAYMENT_STATUS.CREATED
   ) {
     return {
       bookingId: booking!.id,
@@ -101,7 +202,7 @@ export async function createPaymentOrder(input: {
     };
   }
 
-  if (byKey?.razorpayOrderId) {
+  if (byKey?.razorpayOrderId && byKey.paymentStatus === PAYMENT_STATUS.CREATED && !input.forceNew) {
     return {
       bookingId: byKey.id,
       amountInr: byKey.amountInr,
@@ -114,12 +215,30 @@ export async function createPaymentOrder(input: {
     };
   }
 
+  // Before issuing a fresh order, verify with Razorpay that the previous order wasn't already paid
+  if (booking!.razorpayOrderId) {
+    const reconciled = await reconcileOrderWithRazorpay(booking!);
+    if (reconciled.paid) {
+      return {
+        bookingId: reconciled.booking.id,
+        amountInr: reconciled.booking.amountInr,
+        amountPaise: inrToPaise(reconciled.booking.amountInr),
+        currency: "INR",
+        keyId: null,
+        orderId: reconciled.booking.razorpayOrderId ?? booking!.razorpayOrderId,
+        paymentStatus: PAYMENT_STATUS.PAID,
+        reused: true,
+        alreadyPaid: true,
+      };
+    }
+  }
+
   const amountPaise = inrToPaise(booking!.amountInr);
   const rzp = getRazorpayClient();
   const order = await rzp.orders.create({
     amount: amountPaise,
     currency: "INR",
-    receipt: `bk_${booking!.id.replace(/-/g, "").slice(0, 32)}`,
+    receipt: `bk_${booking!.id.replace(/-/g, "").slice(0, 22)}_${Date.now().toString(36)}`,
     notes: {
       bookingId: booking!.id,
       customerUserId: input.customerUserId,
@@ -218,43 +337,55 @@ export async function verifyPayment(input: {
   });
   if (!ok) throw new ApiError(400, "Invalid Razorpay payment signature");
 
-  const codes = newBookingCodes();
-
-  // Atomic: only one request can flip unpaid/created → paid
-  const updated = await prisma.booking.updateMany({
-    where: {
-      id: input.bookingId,
-      paymentStatus: { in: [PAYMENT_STATUS.UNPAID, PAYMENT_STATUS.CREATED] },
-      razorpayOrderId: input.orderId,
-    },
-    data: {
-      paymentStatus: PAYMENT_STATUS.PAID,
-      razorpayPaymentId: input.paymentId,
-      paidAt: new Date(),
-      arrivalCode: codes.arrival,
-      closingCode: codes.closing,
-      arrivalAttempts: 0,
-      closingAttempts: 0,
-    },
+  return markBookingPaidAtomic({
+    bookingId: input.bookingId,
+    orderId: input.orderId,
+    paymentId: input.paymentId,
   });
+}
 
-  if (updated.count === 0) {
-    const latest = await prisma.booking.findUnique({
-      where: { id: input.bookingId },
-      select: bookingSelect,
-    });
-    if (latest?.paymentStatus === PAYMENT_STATUS.PAID) {
-      return { booking: latest, alreadyPaid: true };
-    }
-    throw new ApiError(409, "Could not mark booking as paid (concurrent update)");
-  }
-
-  const paid = await prisma.booking.findUnique({
+/**
+ * Mark an open payment attempt as failed/cancelled so the next Pay click
+ * creates a brand-new Razorpay order. Checks Razorpay first to avoid losing
+ * a payment that actually succeeded before the client disconnected.
+ */
+export async function markPaymentAttemptEnded(input: {
+  bookingId: string;
+  customerUserId: string;
+  orderId?: string;
+}): Promise<{ booking: BookingRow; alreadyPaid: boolean }> {
+  const booking = await prisma.booking.findUnique({
     where: { id: input.bookingId },
     select: bookingSelect,
   });
-  if (!paid) throw new ApiError(404, "Booking not found");
-  return { booking: paid, alreadyPaid: false };
+  assertCustomerOwnsBooking(booking, input.customerUserId);
+
+  if (booking!.paymentStatus === PAYMENT_STATUS.PAID) {
+    return { booking: booking!, alreadyPaid: true };
+  }
+
+  if (booking!.razorpayOrderId) {
+    const reconciled = await reconcileOrderWithRazorpay(booking!);
+    if (reconciled.paid) {
+      return { booking: reconciled.booking, alreadyPaid: true };
+    }
+  }
+
+  // Only reset if caller didn't specify a different orderId
+  if (!input.orderId || booking!.razorpayOrderId === input.orderId) {
+    const updated = await prisma.booking.update({
+      where: { id: input.bookingId },
+      data: {
+        paymentStatus: PAYMENT_STATUS.FAILED,
+        razorpayOrderId: null,
+        paymentIdempotencyKey: null,
+      },
+      select: bookingSelect,
+    });
+    return { booking: updated, alreadyPaid: false };
+  }
+
+  return { booking: booking!, alreadyPaid: false };
 }
 
 export async function getPaymentStatus(input: {
@@ -266,5 +397,82 @@ export async function getPaymentStatus(input: {
     select: bookingSelect,
   });
   assertCustomerOwnsBooking(booking, input.customerUserId);
+
+  if (
+    booking!.paymentStatus !== PAYMENT_STATUS.PAID &&
+    booking!.razorpayOrderId
+  ) {
+    const reconciled = await reconcileOrderWithRazorpay(booking!);
+    return reconciled.booking;
+  }
+
   return booking!;
+}
+
+/**
+ * Handle verified Razorpay webhook events (`payment.captured`, `order.paid`, `payment.failed`).
+ */
+export async function handleRazorpayWebhook(payload: {
+  event?: string;
+  payload?: {
+    payment?: { entity?: { id?: string; order_id?: string; notes?: Record<string, string> } };
+    order?: { entity?: { id?: string; notes?: Record<string, string> } };
+  };
+}): Promise<{ handled: boolean; bookingId?: string }> {
+  const event = String(payload?.event || "");
+  const paymentEntity = payload?.payload?.payment?.entity;
+  const orderEntity = payload?.payload?.order?.entity;
+  const orderId = paymentEntity?.order_id || orderEntity?.id;
+  const paymentId = paymentEntity?.id;
+  const bookingIdFromNotes =
+    paymentEntity?.notes?.bookingId || orderEntity?.notes?.bookingId;
+
+  if (!orderId && !bookingIdFromNotes) {
+    return { handled: false };
+  }
+
+  const booking = await prisma.booking.findFirst({
+    where: orderId
+      ? { OR: [{ razorpayOrderId: orderId }, ...(bookingIdFromNotes ? [{ id: bookingIdFromNotes }] : [])] }
+      : { id: bookingIdFromNotes! },
+    select: bookingSelect,
+  });
+  if (!booking) return { handled: false };
+
+  if (event === "payment.captured" || event === "order.paid") {
+    if (booking.paymentStatus !== PAYMENT_STATUS.PAID && paymentId && orderId) {
+      const res = await markBookingPaidAtomic({
+        bookingId: booking.id,
+        orderId,
+        paymentId,
+      });
+      if (!res.alreadyPaid) {
+        void bookingNotify.notifyArtistBookingPaid(booking.id);
+      }
+    }
+    return { handled: true, bookingId: booking.id };
+  }
+
+  if (event === "payment.failed") {
+    if (
+      booking.paymentStatus === PAYMENT_STATUS.CREATED &&
+      (!orderId || booking.razorpayOrderId === orderId)
+    ) {
+      await prisma.booking.updateMany({
+        where: {
+          id: booking.id,
+          paymentStatus: PAYMENT_STATUS.CREATED,
+          ...(orderId ? { razorpayOrderId: orderId } : {}),
+        },
+        data: {
+          paymentStatus: PAYMENT_STATUS.FAILED,
+          razorpayOrderId: null,
+          paymentIdempotencyKey: null,
+        },
+      });
+    }
+    return { handled: true, bookingId: booking.id };
+  }
+
+  return { handled: false, bookingId: booking.id };
 }
