@@ -407,6 +407,7 @@ function assertPatronSelfServe(booking: {
   status: string;
   paymentStatus: string;
   refundStatus?: string;
+  refundError?: string | null;
 }, userId: string) {
   if (booking.customerUserId !== userId) throw new ApiError(404, "Booking not found");
   if (booking.paymentStatus !== PAYMENT_STATUS.PAID) {
@@ -418,8 +419,11 @@ function assertPatronSelfServe(booking: {
   if (!okStatus) {
     throw new ApiError(400, `Booking status "${booking.status}" is not eligible for self-serve`);
   }
-  if ((booking.refundStatus ?? REFUND_STATUS.NONE) !== REFUND_STATUS.NONE) {
-    throw new ApiError(409, "A refund has already been processed for this booking");
+  if (booking.refundStatus === REFUND_STATUS.REFUNDED) {
+    throw new ApiError(409, "A full refund has already been processed for this booking");
+  }
+  if (booking.refundError === "processing") {
+    throw new ApiError(409, "A refund is currently processing for this booking");
   }
 }
 
@@ -534,15 +538,19 @@ export async function reassignBooking(req: Request, res: Response) {
       throw err;
     }
 
+    const allRefundIds = booking.refundRazorpayId
+      ? `${booking.refundRazorpayId}, ${refundId}`
+      : refundId;
+
     const updated = await bookingService.updateBookingFields(booking.id, {
       artist: { connect: { id: artist.id } },
       status: BOOKING_STATUS.PENDING,
       amountInr: quote.totalRateInr,
       totalPaidInr: quote.totalRateInr,
-      excessAmountInr: refundAmount,
+      excessAmountInr: (booking.excessAmountInr || 0) + refundAmount,
       refundStatus: REFUND_STATUS.PARTIAL_REFUNDED,
-      refundAmountInr: refundAmount,
-      refundRazorpayId: refundId,
+      refundAmountInr: (booking.refundAmountInr || 0) + refundAmount,
+      refundRazorpayId: allRefundIds,
       refundProcessedAt: new Date(),
       refundError: null,
       originalArtistProfileId: originalArtistId,
@@ -717,6 +725,9 @@ export async function instantRefund(req: Request, res: Response) {
   assertPatronSelfServe(booking, req.user!.id);
 
   const amountInr = effectiveTotalPaidInr(booking);
+  if (amountInr <= 0) {
+    throw new ApiError(400, "No remaining balance to refund on this booking");
+  }
   if (!booking.razorpayPaymentId) {
     throw new ApiError(400, "No Razorpay payment on this booking");
   }
@@ -725,7 +736,7 @@ export async function instantRefund(req: Request, res: Response) {
   const claimed = await prisma.booking.updateMany({
     where: {
       id: booking.id,
-      refundStatus: REFUND_STATUS.NONE,
+      refundStatus: { in: [REFUND_STATUS.NONE, REFUND_STATUS.PARTIAL_REFUNDED, REFUND_STATUS.FAILED] },
       status: { in: [BOOKING_STATUS.ARTIST_UNAVAILABLE, BOOKING_STATUS.REJECTED] },
     },
     data: {
@@ -739,31 +750,70 @@ export async function instantRefund(req: Request, res: Response) {
 
   let refundId: string;
   try {
-    const refund = await paymentService.executeInstantRazorpayRefund({
-      razorpayPaymentId: booking.razorpayPaymentId,
-      amountInr,
-      notes: {
-        bookingId: booking.id,
-        reason: "patron_instant_cancellation",
-      },
-    });
-    refundId = refund.id;
+    if (booking.supplementaryPaymentId && (booking.supplementaryAmountInr ?? 0) > 0) {
+      const suppAmount = booking.supplementaryAmountInr!;
+      await paymentService.executeInstantRazorpayRefund({
+        razorpayPaymentId: booking.supplementaryPaymentId,
+        amountInr: suppAmount,
+        notes: {
+          bookingId: booking.id,
+          reason: "patron_instant_cancellation_supplementary",
+        },
+      });
+      const baseRefundAmount = amountInr - suppAmount;
+      if (baseRefundAmount > 0) {
+        const refund = await paymentService.executeInstantRazorpayRefund({
+          razorpayPaymentId: booking.razorpayPaymentId,
+          amountInr: baseRefundAmount,
+          notes: {
+            bookingId: booking.id,
+            reason: "patron_instant_cancellation",
+          },
+        });
+        refundId = refund.id;
+      } else {
+        refundId = booking.supplementaryPaymentId;
+      }
+    } else {
+      const refund = await paymentService.executeInstantRazorpayRefund({
+        razorpayPaymentId: booking.razorpayPaymentId,
+        amountInr,
+        notes: {
+          bookingId: booking.id,
+          reason: "patron_instant_cancellation",
+        },
+      });
+      refundId = refund.id;
+    }
   } catch (err) {
     await bookingService.updateBookingFields(booking.id, {
-      refundStatus: REFUND_STATUS.FAILED,
+      refundStatus:
+        booking.refundStatus === REFUND_STATUS.PARTIAL_REFUNDED
+          ? REFUND_STATUS.PARTIAL_REFUNDED
+          : REFUND_STATUS.FAILED,
       refundError: err instanceof ApiError ? err.message : "Razorpay refund failed",
     });
     throw err;
   }
 
+  const cumulativeRefund = (booking.refundAmountInr || 0) + amountInr;
+  const allRefundIds = booking.refundRazorpayId
+    ? `${booking.refundRazorpayId}, ${refundId}`
+    : refundId;
+
   const updated = await bookingService.updateBookingFields(booking.id, {
     status: BOOKING_STATUS.CANCELLED,
     refundStatus: REFUND_STATUS.REFUNDED,
-    refundAmountInr: amountInr,
-    refundRazorpayId: refundId,
+    refundAmountInr: cumulativeRefund,
+    totalPaidInr: 0,
+    amountInr: 0,
+    refundRazorpayId: allRefundIds,
     refundProcessedAt: new Date(),
     refundError: null,
     pendingReassignArtistId: null,
+    supplementaryOrderId: null,
+    supplementaryPaymentId: null,
+    supplementaryAmountInr: 0,
   });
 
   sendSuccess(res, {
