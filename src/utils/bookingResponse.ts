@@ -79,14 +79,34 @@ export function codeRevealForStatus(status: string): "none" | "arrival" | "closi
   return "none";
 }
 
+/** Patron charge / paid total — never drop platform fee when refund is none. */
+export function effectiveTotalPaidInr(row: {
+  amountInr: number;
+  platformFeeInr?: number | null;
+  totalPaidInr?: number | null;
+  refundStatus?: string | null;
+}) {
+  const platformFeeInr = row.platformFeeInr ?? 0;
+  const chargeInr = row.amountInr + platformFeeInr;
+  let totalPaidInr =
+    row.totalPaidInr && row.totalPaidInr > 0 ? row.totalPaidInr : chargeInr;
+  if (
+    (row.refundStatus ?? "none") === "none" &&
+    platformFeeInr > 0 &&
+    totalPaidInr === row.amountInr
+  ) {
+    totalPaidInr = chargeInr;
+  }
+  return totalPaidInr;
+}
+
 export function toBookingDto(row: BookingRow, audience: BookingDtoAudience = "customer") {
   const weekday = weekdayFromDate(row.eventDate);
   const reveal = codeRevealForStatus(row.status);
   const isCustomer = audience === "customer" || audience === "admin";
   const platformFeeInr = row.platformFeeInr ?? 0;
   const chargeInr = row.amountInr + platformFeeInr;
-  const totalPaidInr =
-    row.totalPaidInr && row.totalPaidInr > 0 ? row.totalPaidInr : chargeInr;
+  const totalPaidInr = effectiveTotalPaidInr(row);
 
   return {
     id: row.id,

@@ -69,12 +69,17 @@ async function markBookingPaidAtomic(input: {
     where: { id: input.bookingId },
     select: { amountInr: true, platformFeeInr: true, totalPaidInr: true },
   });
-  const totalPaidInr =
-    prior && prior.totalPaidInr > 0
-      ? prior.totalPaidInr
-      : prior
-        ? chargeInr(prior)
-        : 0;
+  const computedCharge = prior ? chargeInr(prior) : 0;
+  let totalPaidInr =
+    prior && prior.totalPaidInr > 0 ? prior.totalPaidInr : computedCharge;
+  // Never persist artist-only totals when a platform fee exists.
+  if (
+    prior &&
+    (prior.platformFeeInr ?? 0) > 0 &&
+    totalPaidInr === prior.amountInr
+  ) {
+    totalPaidInr = computedCharge;
+  }
 
   const updated = await prisma.booking.updateMany({
     where: {

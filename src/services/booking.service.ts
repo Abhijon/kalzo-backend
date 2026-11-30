@@ -401,7 +401,16 @@ export async function findAlternativeArtists(
   const booking = await findBookingById(bookingId);
   if (!booking) return null;
 
-  const totalPaid = booking.totalPaidInr > 0 ? booking.totalPaidInr : booking.amountInr;
+  const charge =
+    booking.amountInr + (booking.platformFeeInr ?? 0);
+  let totalPaid = booking.totalPaidInr > 0 ? booking.totalPaidInr : charge;
+  if (
+    (booking.platformFeeInr ?? 0) > 0 &&
+    totalPaid === booking.amountInr &&
+    (booking.refundStatus ?? "none") === "none"
+  ) {
+    totalPaid = charge;
+  }
   const city = venueCityFromBooking(booking);
   const weekday = weekdayFromDate(booking.eventDate);
   const originalDiscipline = (booking.artist.discipline || "").trim();

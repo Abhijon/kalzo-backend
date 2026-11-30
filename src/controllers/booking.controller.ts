@@ -20,7 +20,7 @@ import {
   type BookingStatusValue,
 } from "../utils/bookingStatus";
 import { priceDiffTag, quoteArtistForVenue } from "../utils/bookingQuote";
-import { toBookingDto } from "../utils/bookingResponse";
+import { effectiveTotalPaidInr, toBookingDto } from "../utils/bookingResponse";
 import { paginationMeta, parsePagination } from "../utils/pagination";
 import { PAYMENT_STATUS } from "../utils/paymentStatus";
 import { sendSuccess } from "../utils/response";
@@ -494,7 +494,7 @@ export async function reassignBooking(req: Request, res: Response) {
     throw new ApiError(400, "This artist has not set a price yet");
   }
 
-  const totalPaid = booking.totalPaidInr > 0 ? booking.totalPaidInr : booking.amountInr;
+  const totalPaid = effectiveTotalPaidInr(booking);
   const { priceDiffInr, priceTag } = priceDiffTag(quote.totalRateInr, totalPaid);
 
   if (priceTag === "pay_difference") {
@@ -613,7 +613,7 @@ export async function payReassignDifference(req: Request, res: Response) {
     throw new ApiError(400, "This artist has not set a price yet");
   }
 
-  const totalPaid = booking.totalPaidInr > 0 ? booking.totalPaidInr : booking.amountInr;
+  const totalPaid = effectiveTotalPaidInr(booking);
   const { priceDiffInr, priceTag } = priceDiffTag(quote.totalRateInr, totalPaid);
   if (priceTag !== "pay_difference" || priceDiffInr < 1) {
     throw new ApiError(400, "No price difference payment is required for this artist");
@@ -676,7 +676,7 @@ export async function verifyReassignDifference(req: Request, res: Response) {
   if (!artist) throw new ApiError(404, "Target artist not found");
 
   const diff = booking.supplementaryAmountInr || 0;
-  const totalPaid = (booking.totalPaidInr > 0 ? booking.totalPaidInr : booking.amountInr) + diff;
+  const totalPaid = effectiveTotalPaidInr(booking) + diff;
   const originalArtistId = booking.originalArtistProfileId || booking.artistProfileId;
 
   const city =
@@ -716,7 +716,7 @@ export async function instantRefund(req: Request, res: Response) {
   if (!booking) throw new ApiError(404, "Booking not found");
   assertPatronSelfServe(booking, req.user!.id);
 
-  const amountInr = booking.totalPaidInr > 0 ? booking.totalPaidInr : booking.amountInr;
+  const amountInr = effectiveTotalPaidInr(booking);
   if (!booking.razorpayPaymentId) {
     throw new ApiError(400, "No Razorpay payment on this booking");
   }
