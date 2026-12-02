@@ -39,6 +39,7 @@ function validateParams(schema: ZodType) {
  *   get:
  *     tags: [Admin]
  *     summary: List all artist profiles (paginated)
+ *     description: Flat artist rows including verification and KYC status. Includes bank fields for admin review.
  *     security: [{ bearerAuth: [] }]
  *     parameters:
  *       - in: query
@@ -50,6 +51,34 @@ function validateParams(schema: ZodType) {
  *     responses:
  *       200:
  *         description: Flat artist list with pagination
+ *         content:
+ *           application/json:
+ *             example:
+ *               success: true
+ *               data:
+ *                 artists:
+ *                   - id: c3d4e5f6-a7b8-9012-cdef-123456789012
+ *                     userId: d4e5f6a7-b8c9-0123-def0-234567890123
+ *                     stageName: DJ Nova
+ *                     verificationStatus: unverified
+ *                     kycStatus: success
+ *                 pagination:
+ *                   page: 1
+ *                   limit: 10
+ *                   totalCount: 45
+ *                   totalPages: 5
+ *                   hasNextPage: true
+ *                   hasPrevPage: false
+ *       401:
+ *         description: Unauthorized
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/Error' }
+ *       403:
+ *         description: Forbidden
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/Error' }
  */
 router.get("/admin/artists", ...adminOrArtist, adminController.listArtists);
 
@@ -64,12 +93,27 @@ router.get("/admin/artists", ...adminOrArtist, adminController.listArtists);
  *       - in: path
  *         name: id
  *         required: true
- *         schema: { type: string, format: uuid }
+ *         description: ArtistProfile.id UUID
+ *         schema: { type: string, format: uuid, example: c3d4e5f6-a7b8-9012-cdef-123456789012 }
  *     responses:
  *       200:
- *         description: Artist detail
+ *         description: Artist detail (flat profile incl. bank & KYC fields)
+ *         content:
+ *           application/json:
+ *             example:
+ *               success: true
+ *               data:
+ *                 artist:
+ *                   id: c3d4e5f6-a7b8-9012-cdef-123456789012
+ *                   userId: d4e5f6a7-b8c9-0123-def0-234567890123
+ *                   stageName: DJ Nova
+ *                   verificationStatus: unverified
+ *                   photoUrl: https://cdn.example.com/artist-profile-images/.../photo.jpg
  *       404:
  *         description: Not found
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/Error' }
  */
 router.get("/admin/artists/:id", ...adminOrArtist, validateParams(artistIdParam), adminController.getArtist);
 
@@ -85,14 +129,30 @@ router.get("/admin/artists/:id", ...adminOrArtist, validateParams(artistIdParam)
  *       - in: path
  *         name: id
  *         required: true
+ *         description: ArtistProfile.id UUID
  *         schema: { type: string, format: uuid }
  *     responses:
  *       200:
  *         description: verificationStatus set to verified
+ *         content:
+ *           application/json:
+ *             example:
+ *               success: true
+ *               data:
+ *                 message: Artist verified.
+ *                 artist:
+ *                   id: c3d4e5f6-a7b8-9012-cdef-123456789012
+ *                   verificationStatus: verified
  *       400:
  *         description: Already verified, or Digilocker KYC not completed
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/Error' }
  *       404:
  *         description: Not found
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/Error' }
  */
 router.patch("/admin/artists/:id/verify", ...adminOrArtist, validateParams(artistIdParam), adminController.verifyArtist);
 
@@ -107,23 +167,38 @@ router.patch("/admin/artists/:id/verify", ...adminOrArtist, validateParams(artis
  *       - in: path
  *         name: id
  *         required: true
+ *         description: ArtistProfile.id UUID
  *         schema: { type: string, format: uuid }
  *     requestBody:
  *       required: true
  *       content:
  *         application/json:
- *           schema:
- *             type: object
- *             required: [reason]
- *             properties:
- *               reason: { type: string, minLength: 1, maxLength: 2000 }
+ *           schema: { $ref: '#/components/schemas/RejectArtistRequest' }
+ *           example:
+ *             reason: Profile photo does not meet quality guidelines. Please re-upload a clearer headshot.
  *     responses:
  *       200:
  *         description: verificationStatus set to rejected
+ *         content:
+ *           application/json:
+ *             example:
+ *               success: true
+ *               data:
+ *                 message: Artist rejected.
+ *                 artist:
+ *                   id: c3d4e5f6-a7b8-9012-cdef-123456789012
+ *                   verificationStatus: rejected
+ *                   rejectionReason: Profile photo does not meet quality guidelines.
  *       400:
  *         description: Missing rejection comment
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/Error' }
  *       404:
  *         description: Not found
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/Error' }
  */
 router.patch(
   "/admin/artists/:id/reject",
@@ -151,14 +226,31 @@ const bookingIdParam = z.object({
  *       - in: path
  *         name: id
  *         required: true
- *         schema: { type: string, format: uuid }
+ *         description: Booking.id UUID
+ *         schema: { type: string, format: uuid, example: a1b2c3d4-e5f6-4789-a012-3456789abcde }
  *     responses:
  *       200:
  *         description: Payout marked released (idempotent if already released)
+ *         content:
+ *           application/json:
+ *             example:
+ *               success: true
+ *               data:
+ *                 message: Payout marked released.
+ *                 booking:
+ *                   id: a1b2c3d4-e5f6-4789-a012-3456789abcde
+ *                   status: completed
+ *                   payoutStatus: released
  *       400:
  *         description: Booking not completed
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/Error' }
  *       404:
  *         description: Booking not found
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/Error' }
  */
 router.post(
   "/admin/bookings/:id/release-payout",
