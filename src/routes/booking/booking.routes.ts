@@ -108,15 +108,61 @@ router.get("/booking-statuses", bookingController.listBookingStatuses);
  *             type: object
  *             required: [artistId, eventDate, address]
  *             properties:
- *               artistId: { type: string, format: uuid }
+ *               artistId:
+ *                 type: string
+ *                 format: uuid
+ *                 description: ArtistProfile.id (alias artistProfileId)
+ *               artistProfileId: { type: string, format: uuid }
  *               eventDate: { type: string, format: date, example: "2026-11-24" }
+ *               date: { type: string, format: date, description: Alias for eventDate }
  *               address: { type: string }
  *               guests: { type: string }
  *               note: { type: string }
- *               amountInr: { type: integer }
+ *               amountInr: { type: integer, description: Artist quote in INR; server may recalculate from profile }
+ *           example:
+ *             artistId: c3d4e5f6-a7b8-9012-cdef-123456789012
+ *             eventDate: "2026-11-24"
+ *             address: 12 Marine Drive, Mumbai 400020
+ *             guests: "150"
+ *             note: Sangeet evening — need setup by 6pm
  *     responses:
  *       201:
- *         description: Booking created as pending
+ *         description: Booking created as pending (payment required next)
+ *         content:
+ *           application/json:
+ *             example:
+ *               success: true
+ *               data:
+ *                 booking:
+ *                   id: a1b2c3d4-e5f6-4789-a012-3456789abcde
+ *                   artistProfileId: c3d4e5f6-a7b8-9012-cdef-123456789012
+ *                   customerUserId: e4f5a6b7-c8d9-0123-efab-234567890123
+ *                   eventDate: "2026-11-24"
+ *                   status: pending
+ *                   paymentStatus: unpaid
+ *                   amountInr: 25000
+ *                   platformFeeInr: 500
+ *                   customerPaysInr: 25500
+ *       400:
+ *         description: Invalid body or artist unavailable on date
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/Error' }
+ *       401:
+ *         description: Unauthorized
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/Error' }
+ *       403:
+ *         description: Not a customer
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/Error' }
+ *       404:
+ *         description: Artist not found
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/Error' }
  */
 router.post("/bookings", ...customerOnly, validate(createSchema), bookingController.createBooking);
 
@@ -137,8 +183,33 @@ router.post("/bookings", ...customerOnly, validate(createSchema), bookingControl
  *     responses:
  *       200:
  *         description: Customer booking list with pagination
+ *         content:
+ *           application/json:
+ *             example:
+ *               success: true
+ *               data:
+ *                 bookings:
+ *                   - id: a1b2c3d4-e5f6-4789-a012-3456789abcde
+ *                     eventDate: "2026-11-24"
+ *                     status: accepted
+ *                     paymentStatus: paid
+ *                     amountInr: 25000
+ *                     customerPaysInr: 25500
+ *                     artist:
+ *                       id: c3d4e5f6-a7b8-9012-cdef-123456789012
+ *                       stageName: DJ Nova
+ *                 pagination:
+ *                   page: 1
+ *                   limit: 10
+ *                   totalCount: 3
+ *                   totalPages: 1
+ *                   hasNextPage: false
+ *                   hasPrevPage: false
  *       400:
  *         description: Invalid pagination query
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/Error' }
  */
 router.get("/bookings", ...customerOnly, bookingController.listMyBookings);
 
@@ -153,12 +224,31 @@ router.get("/bookings", ...customerOnly, bookingController.listMyBookings);
  *       - in: path
  *         name: id
  *         required: true
- *         schema: { type: string, format: uuid }
+ *         description: Booking.id UUID
+ *         schema: { type: string, format: uuid, example: a1b2c3d4-e5f6-4789-a012-3456789abcde }
  *     responses:
  *       200:
- *         description: Booking detail
+ *         description: Booking detail (patron sees OTP codes when codeReveal allows)
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success: { type: boolean }
+ *                 data:
+ *                   type: object
+ *                   properties:
+ *                     booking: { $ref: '#/components/schemas/Booking' }
+ *       403:
+ *         description: Not a participant on this booking
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/Error' }
  *       404:
  *         description: Not found
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/Error' }
  */
 router.get("/bookings/:id", ...authed, validateParams(uuidParam), bookingController.getBookingById);
 
@@ -173,16 +263,37 @@ router.get("/bookings/:id", ...authed, validateParams(uuidParam), bookingControl
  *       - in: path
  *         name: id
  *         required: true
+ *         description: Booking.id UUID
  *         schema: { type: string, format: uuid }
  *     responses:
  *       200:
  *         description: Codes for the current stage (or none if not yet revealed)
+ *         content:
+ *           application/json:
+ *             example:
+ *               success: true
+ *               data:
+ *                 booking:
+ *                   id: a1b2c3d4-e5f6-4789-a012-3456789abcde
+ *                   status: arrived
+ *                   codeReveal: arrival
+ *                   arrivalCode: "482910"
+ *                   closingCode: null
  *       400:
  *         description: Codes not available yet / unpaid
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/Error' }
  *       403:
  *         description: Not the booking customer
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/Error' }
  *       404:
  *         description: Booking not found
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/Error' }
  */
 router.get(
   "/bookings/:id/codes",
@@ -215,14 +326,31 @@ const verifyDiffSchema = z.object({
  *       - in: path
  *         name: id
  *         required: true
+ *         description: Booking.id UUID
  *         schema: { type: string, format: uuid }
  *     responses:
  *       200:
- *         description: Alternative artists with price tags
+ *         description: Alternative verified artists with price tags for reassignment
+ *         content:
+ *           application/json:
+ *             example:
+ *               success: true
+ *               data:
+ *                 alternatives:
+ *                   - id: d4e5f6a7-b8c9-0123-def0-234567890123
+ *                     stageName: tabla Raja
+ *                     rateInr: 22000
+ *                     priceTag: same
  *       403:
  *         description: Not the booking customer
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/Error' }
  *       404:
  *         description: Booking not found
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/Error' }
  */
 router.get(
   "/bookings/:id/alternatives",
@@ -243,6 +371,7 @@ router.get(
  *       - in: path
  *         name: id
  *         required: true
+ *         description: Booking.id UUID
  *         schema: { type: string, format: uuid }
  *     requestBody:
  *       required: true
@@ -252,16 +381,41 @@ router.get(
  *             type: object
  *             required: [targetArtistProfileId]
  *             properties:
- *               targetArtistProfileId: { type: string, format: uuid }
+ *               targetArtistProfileId:
+ *                 type: string
+ *                 format: uuid
+ *                 description: ArtistProfile.id of replacement artist from GET /bookings/{id}/alternatives
+ *           example:
+ *             targetArtistProfileId: d4e5f6a7-b8c9-0123-def0-234567890123
  *     responses:
  *       200:
  *         description: Reassigned (or pending price difference)
+ *         content:
+ *           application/json:
+ *             example:
+ *               success: true
+ *               data:
+ *                 message: Booking reassigned.
+ *                 needsSupplementaryPayment: false
+ *                 booking:
+ *                   id: a1b2c3d4-e5f6-4789-a012-3456789abcde
+ *                   artistProfileId: d4e5f6a7-b8c9-0123-def0-234567890123
+ *                   status: pending
  *       400:
  *         description: Invalid state / target
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/Error' }
  *       403:
  *         description: Not the booking customer
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/Error' }
  *       404:
  *         description: Booking or artist not found
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/Error' }
  */
 router.post(
   "/bookings/:id/reassign",
@@ -319,7 +473,7 @@ router.post(
  *       - in: path
  *         name: id
  *         required: true
- *         schema: { type: string, format: uuid }
+ *         schema: { type: string, format: uuid, example: "a1b2c3d4-e5f6-4789-a012-3456789abcde" }
  *     requestBody:
  *       required: true
  *       content:
@@ -333,9 +487,28 @@ router.post(
  *               paymentId: { type: string }
  *               razorpaySignature: { type: string }
  *               signature: { type: string }
+ *           example:
+ *             razorpayOrderId: order_NxDiff789
+ *             razorpayPaymentId: pay_NxDiff789
+ *             razorpaySignature: a8f3c2d1e9b7f6543210abcdef09876543210abcd
  *     responses:
  *       200:
  *         description: Difference verified; booking reassigned
+ *         content:
+ *           application/json:
+ *             example:
+ *               success: true
+ *               data:
+ *                 success: true
+ *                 booking:
+ *                   id: "a1b2c3d4-e5f6-4789-a012-3456789abcde"
+ *                   artistProfileId: "d4e5f6a7-b8c9-4012-d345-678901bcdef0"
+ *                   amountInr: 28000
+ *                   totalPaidInr: 28000
+ *                   supplementaryAmountInr: 2500
+ *                   status: pending
+ *                   paymentStatus: paid
+ *                   reassignmentCount: 1
  *       400:
  *         description: Invalid signature or payment
  *       403:
@@ -355,16 +528,36 @@ router.post(
  *   post:
  *     tags: [Bookings]
  *     summary: Patron — instant full Razorpay refund
- *     description: Used when artist rejects or date is locked by another booking.
+ *     description: |
+ *       Used when artist rejects or date is locked by another booking.
+ *       Refunds totalPaidInr (artist amount + platform fee). Booking moves to cancelled.
  *     security: [{ bearerAuth: [] }]
  *     parameters:
  *       - in: path
  *         name: id
  *         required: true
- *         schema: { type: string, format: uuid }
+ *         schema: { type: string, format: uuid, example: "a1b2c3d4-e5f6-4789-a012-3456789abcde" }
  *     responses:
  *       200:
  *         description: Refund initiated
+ *         content:
+ *           application/json:
+ *             example:
+ *               success: true
+ *               data:
+ *                 success: true
+ *                 refundId: rfnd_NxFullRefund456
+ *                 amountInr: 25500
+ *                 booking:
+ *                   id: "a1b2c3d4-e5f6-4789-a012-3456789abcde"
+ *                   status: cancelled
+ *                   paymentStatus: paid
+ *                   amountInr: 0
+ *                   totalPaidInr: 0
+ *                   refundStatus: refunded
+ *                   refundAmountInr: 25500
+ *                   refundRazorpayId: rfnd_NxFullRefund456
+ *                   refundProcessedAt: "2026-11-18T14:22:00.000Z"
  *       400:
  *         description: Not refundable in current state
  *       403:
@@ -385,7 +578,9 @@ router.post(
  *   get:
  *     tags: [Bookings]
  *     summary: Artist — list paid bookings only (paginated, optional status filter)
- *     description: Unpaid / payment-pending bookings are hidden until paymentStatus is paid.
+ *     description: |
+ *       Unpaid / payment-pending bookings are hidden until paymentStatus is paid.
+ *       amountInr on each row is artist earnings; platformFeeInr is not credited to the wallet.
  *     security: [{ bearerAuth: [] }]
  *     parameters:
  *       - in: query
@@ -405,6 +600,30 @@ router.post(
  *     responses:
  *       200:
  *         description: Artist booking list with pagination
+ *         content:
+ *           application/json:
+ *             example:
+ *               success: true
+ *               data:
+ *                 status: pending
+ *                 bookings:
+ *                   - id: "a1b2c3d4-e5f6-4789-a012-3456789abcde"
+ *                     eventDate: "2026-11-24"
+ *                     amountInr: 25000
+ *                     platformFeeInr: 500
+ *                     customerPaysInr: 25500
+ *                     status: pending
+ *                     paymentStatus: paid
+ *                     customer:
+ *                       fullName: Navneet Sharma
+ *                       location: Mumbai
+ *                 pagination:
+ *                   page: 1
+ *                   limit: 10
+ *                   totalCount: 1
+ *                   totalPages: 1
+ *                   hasNextPage: false
+ *                   hasPrevPage: false
  *       400:
  *         description: Invalid status or pagination query
  */
@@ -418,13 +637,14 @@ router.get("/artist/bookings", ...artistOnly, bookingController.listArtistBookin
  *     summary: Artist — update booking status
  *     description: |
  *       Allowed transitions include pending→accepted|rejected, accepted→arrived|rejected,
- *       performing→finished. Accepting a paid booking credits 25% advance to the artist wallet.
+ *       performing→finished. On **accept**, 25% of **amountInr** (artist earnings, not platform fee)
+ *       is credited to the artist Kalzo wallet as advance (e.g. ₹6,250 on amountInr 25000).
  *     security: [{ bearerAuth: [] }]
  *     parameters:
  *       - in: path
  *         name: id
  *         required: true
- *         schema: { type: string, format: uuid }
+ *         schema: { type: string, format: uuid, example: "a1b2c3d4-e5f6-4789-a012-3456789abcde" }
  *     requestBody:
  *       required: true
  *       content:
@@ -436,9 +656,42 @@ router.get("/artist/bookings", ...artistOnly, bookingController.listArtistBookin
  *               status:
  *                 type: string
  *                 enum: [accepted, rejected, arrived, finished]
+ *           examples:
+ *             accept:
+ *               summary: Accept invitation (wallet advance)
+ *               value:
+ *                 status: accepted
+ *             reject:
+ *               value:
+ *                 status: rejected
  *     responses:
  *       200:
  *         description: Booking status updated
+ *         content:
+ *           application/json:
+ *             examples:
+ *               accepted:
+ *                 summary: Date locked; 25% wallet advance on amountInr
+ *                 value:
+ *                   success: true
+ *                   data:
+ *                     message: "Booking accepted. This date is now locked for you."
+ *                     displacedCount: 0
+ *                     booking:
+ *                       id: "a1b2c3d4-e5f6-4789-a012-3456789abcde"
+ *                       status: accepted
+ *                       amountInr: 25000
+ *                       platformFeeInr: 500
+ *                       customerPaysInr: 25500
+ *                       paymentStatus: paid
+ *               arrived:
+ *                 value:
+ *                   success: true
+ *                   data:
+ *                     message: "Booking arrived."
+ *                     booking:
+ *                       id: "a1b2c3d4-e5f6-4789-a012-3456789abcde"
+ *                       status: arrived
  *       400:
  *         description: Invalid transition
  *       403:
@@ -460,12 +713,13 @@ router.patch(
  *   post:
  *     tags: [Bookings]
  *     summary: Artist — verify patron arrival OTP
+ *     description: Patron shares the six-digit code from GET /bookings/{id}/codes when status is arrived.
  *     security: [{ bearerAuth: [] }]
  *     parameters:
  *       - in: path
  *         name: id
  *         required: true
- *         schema: { type: string, format: uuid }
+ *         schema: { type: string, format: uuid, example: "a1b2c3d4-e5f6-4789-a012-3456789abcde" }
  *     requestBody:
  *       required: true
  *       content:
@@ -474,10 +728,23 @@ router.patch(
  *             type: object
  *             required: [code]
  *             properties:
- *               code: { type: string, example: "123456" }
+ *               code: { type: string, pattern: "^\\d{6}$", example: "482910" }
+ *           example:
+ *             code: "482910"
  *     responses:
  *       200:
- *         description: Arrival confirmed
+ *         description: Arrival confirmed — next step is venue video
+ *         content:
+ *           application/json:
+ *             example:
+ *               success: true
+ *               data:
+ *                 message: "Arrival confirmed. Record your venue check-in video next."
+ *                 booking:
+ *                   id: "a1b2c3d4-e5f6-4789-a012-3456789abcde"
+ *                   status: arrival_confirmed
+ *                   amountInr: 25000
+ *                   paymentStatus: paid
  *       400:
  *         description: Wrong stage or incorrect OTP
  *       429:
@@ -502,7 +769,7 @@ router.post(
  *       - in: path
  *         name: id
  *         required: true
- *         schema: { type: string, format: uuid }
+ *         schema: { type: string, format: uuid, example: "a1b2c3d4-e5f6-4789-a012-3456789abcde" }
  *     requestBody:
  *       required: true
  *       content:
@@ -516,9 +783,22 @@ router.post(
  *               venueVideoPath:
  *                 type: string
  *                 description: Alias for path
+ *           example:
+ *             path: "media/user-b2c3/venue-clips/2026-11-24-checkin.webm"
  *     responses:
  *       200:
  *         description: Venue video saved; booking moves to performing
+ *         content:
+ *           application/json:
+ *             example:
+ *               success: true
+ *               data:
+ *                 message: "Venue video saved. Enjoy the performance — ask for the closing OTP when done."
+ *                 booking:
+ *                   id: "a1b2c3d4-e5f6-4789-a012-3456789abcde"
+ *                   status: performing
+ *                   hasVenueVideo: true
+ *                   venueVideoUrl: "https://cdn.kalzo.in/media/user-b2c3/venue-clips/2026-11-24-checkin.webm"
  *       400:
  *         description: Invalid key or wrong stage
  */
@@ -536,13 +816,15 @@ router.post(
  *   post:
  *     tags: [Bookings]
  *     summary: Artist — verify patron closing OTP and complete the show
- *     description: On success, booking becomes completed and remaining 75% credits to the artist wallet.
+ *     description: |
+ *       On success, booking becomes **completed**. Remaining **75% of amountInr** (artist earnings)
+ *       credits to the artist Kalzo wallet — e.g. ₹18,750 when amountInr is 25000 after ₹6,250 advance on accept.
  *     security: [{ bearerAuth: [] }]
  *     parameters:
  *       - in: path
  *         name: id
  *         required: true
- *         schema: { type: string, format: uuid }
+ *         schema: { type: string, format: uuid, example: "a1b2c3d4-e5f6-4789-a012-3456789abcde" }
  *     requestBody:
  *       required: true
  *       content:
@@ -551,10 +833,24 @@ router.post(
  *             type: object
  *             required: [code]
  *             properties:
- *               code: { type: string, example: "654321" }
+ *               code: { type: string, pattern: "^\\d{6}$", example: "119384" }
+ *           example:
+ *             code: "119384"
  *     responses:
  *       200:
  *         description: Show completed; remaining wallet credit applied
+ *         content:
+ *           application/json:
+ *             example:
+ *               success: true
+ *               data:
+ *                 message: "Show completed. Remaining 75% credited to your Kalzo wallet."
+ *                 booking:
+ *                   id: "a1b2c3d4-e5f6-4789-a012-3456789abcde"
+ *                   status: completed
+ *                   amountInr: 25000
+ *                   payoutStatus: setup_required
+ *                   paymentStatus: paid
  *       400:
  *         description: Wrong stage or incorrect OTP
  *       429:

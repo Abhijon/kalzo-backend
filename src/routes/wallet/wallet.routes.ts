@@ -38,12 +38,39 @@ function validateParams(schema: ZodType) {
  *     responses:
  *       200:
  *         description: Wallet summary
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success: { type: boolean, example: true }
+ *                 data:
+ *                   type: object
+ *                   properties:
+ *                     wallet: { $ref: '#/components/schemas/WalletSummary' }
+ *             example:
+ *               success: true
+ *               data:
+ *                 wallet:
+ *                   availableInr: 18750
+ *                   totalEarnedInr: 25000
+ *                   totalWithdrawnInr: 0
+ *                   pendingWithdrawInr: 0
  *       401:
  *         description: Missing or invalid token
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/Error' }
  *       403:
  *         description: Not an artist
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/Error' }
  *       404:
  *         description: Artist profile not found
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/Error' }
  */
 router.get("/artist/wallet", ...artistOnly, walletController.getMyWallet);
 
@@ -67,10 +94,36 @@ router.get("/artist/wallet", ...artistOnly, walletController.getMyWallet);
  *     responses:
  *       200:
  *         description: Paginated earnings list
+ *         content:
+ *           application/json:
+ *             example:
+ *               success: true
+ *               data:
+ *                 earnings:
+ *                   - id: earn-uuid-1
+ *                     bookingId: a1b2c3d4-e5f6-4789-a012-3456789abcde
+ *                     artistProfileId: c3d4e5f6-a7b8-9012-cdef-123456789012
+ *                     customerUserId: e4f5a6b7-c8d9-0123-efab-234567890123
+ *                     customerName: Rahul Sharma
+ *                     eventDate: "2026-11-24"
+ *                     bookingAmountInr: 25000
+ *                     advanceInr: 6250
+ *                     balanceInr: 18750
+ *                     creditedInr: 25000
+ *                     paymentStatus: completed
+ *                 totalCount: 1
+ *                 page: 1
+ *                 limit: 50
  *       401:
  *         description: Missing or invalid token
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/Error' }
  *       403:
  *         description: Not an artist
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/Error' }
  */
 router.get("/artist/wallet/earnings", ...artistOnly, walletController.listMyEarnings);
 
@@ -91,10 +144,31 @@ router.get("/artist/wallet/earnings", ...artistOnly, walletController.listMyEarn
  *     responses:
  *       200:
  *         description: Paginated withdrawal requests
+ *         content:
+ *           application/json:
+ *             example:
+ *               success: true
+ *               data:
+ *                 requests:
+ *                   - id: wd-uuid-1
+ *                     artistProfileId: c3d4e5f6-a7b8-9012-cdef-123456789012
+ *                     amountInr: 5000
+ *                     status: pending
+ *                     adminRemark: null
+ *                     createdAt: "2026-11-26T08:00:00.000Z"
+ *                 totalCount: 1
+ *                 page: 1
+ *                 limit: 50
  *       401:
  *         description: Missing or invalid token
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/Error' }
  *       403:
  *         description: Not an artist
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/Error' }
  */
 router.get(
   "/artist/wallet/withdrawals",
@@ -124,15 +198,36 @@ router.get(
  *                 type: integer
  *                 minimum: 1
  *                 example: 2000
+ *           example:
+ *             amountInr: 2000
  *     responses:
  *       201:
  *         description: Withdrawal request created (status pending)
+ *         content:
+ *           application/json:
+ *             example:
+ *               success: true
+ *               data:
+ *                 request:
+ *                   id: wd-uuid-2
+ *                   artistProfileId: c3d4e5f6-a7b8-9012-cdef-123456789012
+ *                   amountInr: 2000
+ *                   status: pending
  *       400:
  *         description: Invalid amount or insufficient balance
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/Error' }
  *       401:
  *         description: Missing or invalid token
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/Error' }
  *       403:
  *         description: Not an artist
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/Error' }
  */
 router.post(
   "/artist/wallet/withdrawals",
@@ -151,10 +246,26 @@ router.post(
  *     responses:
  *       200:
  *         description: Wallet stats
+ *         content:
+ *           application/json:
+ *             example:
+ *               success: true
+ *               data:
+ *                 stats:
+ *                   totalArtistEarningsInr: 1250000
+ *                   totalPlatformFeesInr: 25000
+ *                   pendingWithdrawalsInr: 15000
+ *                   paidWithdrawalsInr: 80000
  *       401:
  *         description: Missing or invalid token
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/Error' }
  *       403:
  *         description: Not admin/artist
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/Error' }
  */
 router.get("/admin/wallet/stats", ...adminOrArtist, walletController.adminWalletStats);
 
@@ -175,10 +286,31 @@ router.get("/admin/wallet/stats", ...adminOrArtist, walletController.adminWallet
  *     responses:
  *       200:
  *         description: Paginated earnings across artists
+ *         content:
+ *           application/json:
+ *             example:
+ *               success: true
+ *               data:
+ *                 earnings:
+ *                   - id: earn-uuid-1
+ *                     bookingId: a1b2c3d4-e5f6-4789-a012-3456789abcde
+ *                     artistProfileId: c3d4e5f6-a7b8-9012-cdef-123456789012
+ *                     artistName: DJ Nova
+ *                     creditedInr: 25000
+ *                     paymentStatus: completed
+ *                 totalCount: 120
+ *                 page: 1
+ *                 limit: 50
  *       401:
  *         description: Missing or invalid token
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/Error' }
  *       403:
  *         description: Not admin/artist
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/Error' }
  */
 router.get(
   "/admin/wallet/earnings",
@@ -209,10 +341,35 @@ router.get(
  *     responses:
  *       200:
  *         description: Paginated withdrawal requests (includes bank details)
+ *         content:
+ *           application/json:
+ *             example:
+ *               success: true
+ *               data:
+ *                 requests:
+ *                   - id: wd-uuid-1
+ *                     artistProfileId: c3d4e5f6-a7b8-9012-cdef-123456789012
+ *                     artistName: DJ Nova
+ *                     amountInr: 5000
+ *                     status: pending
+ *                     bank:
+ *                       holder: Amit Kumar
+ *                       bankName: HDFC Bank
+ *                       accountNumber: "****5678"
+ *                       ifsc: HDFC0001234
+ *                 totalCount: 3
+ *                 page: 1
+ *                 limit: 50
  *       401:
  *         description: Missing or invalid token
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/Error' }
  *       403:
  *         description: Not admin/artist
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/Error' }
  */
 router.get(
   "/admin/wallet/withdrawals",
@@ -235,7 +392,8 @@ router.get(
  *       - in: path
  *         name: id
  *         required: true
- *         schema: { type: string, format: uuid }
+ *         description: WalletWithdrawRequest.id UUID
+ *         schema: { type: string, format: uuid, example: wd-uuid-1 }
  *     requestBody:
  *       required: true
  *       content:
@@ -255,17 +413,42 @@ router.get(
  *                 type: string
  *                 maxLength: 2000
  *                 description: Alias for adminRemark
+ *           example:
+ *             status: paid
  *     responses:
  *       200:
  *         description: Updated withdrawal request
+ *         content:
+ *           application/json:
+ *             example:
+ *               success: true
+ *               data:
+ *                 request:
+ *                   id: wd-uuid-1
+ *                   artistProfileId: c3d4e5f6-a7b8-9012-cdef-123456789012
+ *                   amountInr: 5000
+ *                   status: paid
+ *                   paidAt: "2026-11-28T12:00:00.000Z"
  *       400:
  *         description: Invalid transition or missing rejection reason
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/Error' }
  *       401:
  *         description: Missing or invalid token
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/Error' }
  *       403:
  *         description: Not admin/artist
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/Error' }
  *       404:
  *         description: Request not found
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/Error' }
  */
 router.patch(
   "/admin/wallet/withdrawals/:id",
