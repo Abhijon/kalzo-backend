@@ -48,10 +48,31 @@ const artistOnly = [authenticate, authorize(ROLES.ARTIST)] as const;
  *     responses:
  *       201:
  *         description: Artist account created; call /verify-otp with the static OTP
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/ArtistSignupResponse' }
+ *             example:
+ *               success: true
+ *               data:
+ *                 message: Account created. Verify the OTP to activate it.
+ *                 user:
+ *                   id: d4e5f6a7-b8c9-0123-def0-234567890123
+ *                   email: nova@example.com
+ *                   role: ARTIST
+ *                   isActive: false
+ *                 profile:
+ *                   id: c3d4e5f6-a7b8-9012-cdef-123456789012
+ *                   mobileNumber: "9123456780"
  *       400:
  *         description: Invalid input
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/Error' }
  *       409:
  *         description: Email already exists — use login or a different email
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/Error' }
  */
 router.post("/artist-signup", validate(artistSignupSchema), artistController.signup);
 
@@ -64,13 +85,33 @@ router.post("/artist-signup", validate(artistSignupSchema), artistController.sig
  *     security: [{ bearerAuth: [] }]
  *     responses:
  *       200:
- *         description: Artist profile
+ *         description: Artist profile (flat shape with media URLs)
+ *         content:
+ *           application/json:
+ *             example:
+ *               success: true
+ *               data:
+ *                 profile:
+ *                   id: c3d4e5f6-a7b8-9012-cdef-123456789012
+ *                   userId: d4e5f6a7-b8c9-0123-def0-234567890123
+ *                   stageName: DJ Nova
+ *                   verificationStatus: unverified
+ *                   kycStatus: success
  *       401:
  *         description: Missing or invalid token
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/Error' }
  *       403:
  *         description: Not an artist
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/Error' }
  *       404:
  *         description: Profile not found
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/Error' }
  */
 router.get("/artist/profile", ...artistOnly, artistController.getProfile);
 
@@ -161,12 +202,32 @@ router.get("/artist/profile", ...artistOnly, artistController.getProfile);
  *     responses:
  *       200:
  *         description: Profile saved and submitted for verification
+ *         content:
+ *           application/json:
+ *             example:
+ *               success: true
+ *               data:
+ *                 message: Profile submitted for verification.
+ *                 profile:
+ *                   id: c3d4e5f6-a7b8-9012-cdef-123456789012
+ *                   verificationStatus: unverified
+ *                   stageName: DJ Nova
+ *                   photoUrl: https://cdn.example.com/.../photo.jpg
  *       400:
  *         description: Invalid fields or missing media
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/Error' }
  *       401:
  *         description: Missing or invalid token
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/Error' }
  *       403:
- *         description: Not an artist
+ *         description: Not an artist or KYC incomplete
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/Error' }
  */
 router.post("/artist/profile", ...artistOnly, uploadArtistProfile, artistController.saveProfile);
 
@@ -223,12 +284,31 @@ router.post("/artist/profile", ...artistOnly, uploadArtistProfile, artistControl
  *     responses:
  *       200:
  *         description: Profile updated successfully
+ *         content:
+ *           application/json:
+ *             example:
+ *               success: true
+ *               data:
+ *                 message: Profile updated.
+ *                 profile:
+ *                   id: c3d4e5f6-a7b8-9012-cdef-123456789012
+ *                   rateInr: 18000
+ *                   bio: Updated bio text.
  *       400:
  *         description: Invalid fields or media keys
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/Error' }
  *       401:
  *         description: Unauthorized
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/Error' }
  *       404:
  *         description: Profile not found
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/Error' }
  */
 router.patch("/artist/profile", ...artistOnly, artistController.updateProfile);
 
@@ -295,8 +375,30 @@ router.patch("/artist/profile", ...artistOnly, artistController.updateProfile);
  *     responses:
  *       200:
  *         description: Verified artists only
+ *         content:
+ *           application/json:
+ *             example:
+ *               success: true
+ *               data:
+ *                 artists:
+ *                   - id: c3d4e5f6-a7b8-9012-cdef-123456789012
+ *                     stageName: DJ Nova
+ *                     discipline: Music
+ *                     rateInr: 15000
+ *                     avgRating: 4.8
+ *                     reviewCount: 12
+ *                 pagination:
+ *                   page: 1
+ *                   limit: 10
+ *                   totalCount: 24
+ *                   totalPages: 3
+ *                   hasNextPage: true
+ *                   hasPrevPage: false
  *       400:
  *         description: Invalid date/weekday/tier filter
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/Error' }
  */
 router.get("/artists/verified", optionalAuthenticate, artistController.listVerifiedArtists);
 
@@ -311,14 +413,33 @@ router.get("/artists/verified", optionalAuthenticate, artistController.listVerif
  *       - in: path
  *         name: id
  *         required: true
- *         schema: { type: string, format: uuid }
+ *         description: ArtistProfile.id — same id as in GET /artists/verified
+ *         schema: { type: string, format: uuid, example: c3d4e5f6-a7b8-9012-cdef-123456789012 }
  *     responses:
  *       200:
- *         description: Artist detail
+ *         description: Artist detail (public verified profile + faceVideoUrl)
+ *         content:
+ *           application/json:
+ *             example:
+ *               success: true
+ *               data:
+ *                 artist:
+ *                   id: c3d4e5f6-a7b8-9012-cdef-123456789012
+ *                   stageName: DJ Nova
+ *                   bio: Wedding and corporate events across Maharashtra.
+ *                   rateInr: 15000
+ *                   faceVideoUrl: https://cdn.example.com/.../face.mp4
+ *                   avgRating: 4.8
  *       400:
  *         description: Invalid artist id
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/Error' }
  *       404:
  *         description: Artist not found or not verified
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/Error' }
  */
 router.get("/artists/:id", optionalAuthenticate, validateParams(artistIdParam), artistController.getArtistById);
 

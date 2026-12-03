@@ -36,7 +36,8 @@ function validateParams(schema: ZodType) {
  *       - in: path
  *         name: id
  *         required: true
- *         schema: { type: string, format: uuid }
+ *         description: Booking.id UUID (must be completed)
+ *         schema: { type: string, format: uuid, example: "a1b2c3d4-e5f6-4789-a012-3456789abcde" }
  *     requestBody:
  *       required: true
  *       content:
@@ -51,9 +52,31 @@ function validateParams(schema: ZodType) {
  *                 type: array
  *                 maxItems: 12
  *                 items: { type: string, maxLength: 40 }
+ *           example:
+ *             rating: 5
+ *             body: "Electric energy from the first song. Crowd was on their feet all evening."
+ *             tags: [Punctual, Great vibe, Professional]
  *     responses:
  *       201:
  *         description: Review created
+ *         content:
+ *           application/json:
+ *             example:
+ *               success: true
+ *               data:
+ *                 message: "Review saved. Thank you."
+ *                 review:
+ *                   id: "e5f6a7b8-c9d0-4123-e456-789012cdef01"
+ *                   bookingId: "a1b2c3d4-e5f6-4789-a012-3456789abcde"
+ *                   artistProfileId: "b2c3d4e5-f6a7-4890-b123-456789abcdef"
+ *                   rating: 5
+ *                   body: "Electric energy from the first song. Crowd was on their feet all evening."
+ *                   tags: [Punctual, Great vibe, Professional]
+ *                   stars: "★★★★★"
+ *                   who: "NAVNEET S."
+ *                   when: "NOV 2026"
+ *                 avgRating: 4.8
+ *                 reviewCount: 12
  *       400:
  *         description: Booking not completed / invalid body
  *       409:
@@ -77,10 +100,32 @@ router.post(
  *       - in: path
  *         name: id
  *         required: true
- *         schema: { type: string, format: uuid }
+ *         description: Booking.id UUID
+ *         schema: { type: string, format: uuid, example: "a1b2c3d4-e5f6-4789-a012-3456789abcde" }
  *     responses:
  *       200:
  *         description: Review payload (review may be null)
+ *         content:
+ *           application/json:
+ *             examples:
+ *               withReview:
+ *                 value:
+ *                   success: true
+ *                   data:
+ *                     hasReview: true
+ *                     review:
+ *                       id: "e5f6a7b8-c9d0-4123-e456-789012cdef01"
+ *                       bookingId: "a1b2c3d4-e5f6-4789-a012-3456789abcde"
+ *                       rating: 5
+ *                       body: "Electric energy from the first song."
+ *                       tags: [Punctual, Great vibe]
+ *                       createdAt: "2026-11-25T09:00:00.000Z"
+ *               noReview:
+ *                 value:
+ *                   success: true
+ *                   data:
+ *                     hasReview: false
+ *                     review: null
  */
 router.get(
   "/bookings/:id/review",
@@ -99,7 +144,8 @@ router.get(
  *       - in: path
  *         name: id
  *         required: true
- *         schema: { type: string, format: uuid }
+ *         description: ArtistProfile.id UUID
+ *         schema: { type: string, format: uuid, example: "b2c3d4e5-f6a7-4890-b123-456789abcdef" }
  *       - in: query
  *         name: page
  *         schema: { type: integer, minimum: 1, default: 1 }
@@ -109,6 +155,34 @@ router.get(
  *     responses:
  *       200:
  *         description: Reviews + avgRating + breakdown
+ *         content:
+ *           application/json:
+ *             example:
+ *               success: true
+ *               data:
+ *                 avgRating: 4.8
+ *                 reviewCount: 12
+ *                 breakdown:
+ *                   "5": 9
+ *                   "4": 2
+ *                   "3": 1
+ *                   "2": 0
+ *                   "1": 0
+ *                 reviews:
+ *                   - id: "e5f6a7b8-c9d0-4123-e456-789012cdef01"
+ *                     rating: 5
+ *                     body: "Electric energy from the first song."
+ *                     tags: [Punctual, Great vibe]
+ *                     who: "NAVNEET S."
+ *                     stars: "★★★★★"
+ *                     when: "NOV 2026"
+ *                 pagination:
+ *                   page: 1
+ *                   limit: 10
+ *                   totalCount: 12
+ *                   totalPages: 2
+ *                   hasNextPage: true
+ *                   hasPrevPage: false
  *       404:
  *         description: Artist not found
  */
