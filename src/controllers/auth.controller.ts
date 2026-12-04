@@ -1,4 +1,5 @@
 import type { Request, Response } from "express";
+import { z } from "zod";
 import * as authService from "../services/auth.service";
 import { env } from "../config/env";
 import { signToken } from "../lib/jwt";
@@ -93,6 +94,38 @@ export async function getMe(req: Request, res: Response) {
   });
 }
 
+const blankToUndefined = (v: unknown) =>
+  typeof v === "string" && v.trim() === "" ? undefined : v;
+
+const customerProfilePatchSchema = z.object({
+  fullName: z.preprocess(
+    blankToUndefined,
+    z.string().trim().min(1, "Full name is required").max(100).optional(),
+  ),
+  location: z.preprocess(
+    blankToUndefined,
+    z.string().trim().min(1, "Location is required").max(120).optional(),
+  ),
+  customerType: z.preprocess(
+    blankToUndefined,
+    z.string().trim().min(1, "Client type is required").max(80).optional(),
+  ),
+  reasonForBooking: z.preprocess(
+    blankToUndefined,
+    z.string().trim().min(1, "Reason for booking is required").max(160).optional(),
+  ),
+  businessName: z.string().trim().max(120).nullable().optional(),
+  mobileNumber: z.preprocess(
+    blankToUndefined,
+    z
+      .string()
+      .trim()
+      .transform((v) => v.replace(/^(\+91|91)[\s-]?/, "").replace(/\s+/g, ""))
+      .pipe(z.string().regex(/^\d{10}$/, "Mobile number must be 10 digits"))
+      .optional(),
+  ),
+});
+
 export async function updateMe(req: Request, res: Response) {
   const userId = req.user!.id;
   const user = await authService.findUserWithProfileById(userId);
@@ -100,27 +133,48 @@ export async function updateMe(req: Request, res: Response) {
 
   const role = user.role?.name;
   if (role === ROLES.CUSTOMER) {
-    const { fullName, location, customerType, reasonForBooking, businessName, mobileNumber } = req.body;
-    const data: Record<string, any> = {};
-    if (typeof fullName === "string" && fullName.trim()) data.fullName = fullName.trim();
-    if (typeof location === "string" && location.trim()) data.location = location.trim();
-    if (typeof customerType === "string" && customerType.trim()) data.customerType = customerType.trim();
-    if (typeof reasonForBooking === "string" && reasonForBooking.trim()) data.reasonForBooking = reasonForBooking.trim();
-    if (typeof businessName === "string") data.businessName = businessName.trim();
-    if (typeof mobileNumber === "string" && mobileNumber.trim()) data.mobileNumber = mobileNumber.trim();
+    const parsed = customerProfilePatchSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0];
+      throw new ApiError(400, issue?.message ?? "Invalid profile fields");
+    }
 
-    const updated = await prisma.customerProfile.upsert({
+    const input = parsed.data;
+    const data: Record<string, string | null> = {};
+    if (input.fullName !== undefined) data.fullName = input.fullName;
+    if (input.location !== undefined) data.location = input.location;
+    if (input.customerType !== undefined) data.customerType = input.customerType;
+    if (input.reasonForBooking !== undefined) {
+      data.reasonForBooking = input.reasonForBooking;
+    }
+    if (input.businessName !== undefined) {
+      data.businessName = input.businessName || null;
+    }
+    if (input.mobileNumber !== undefined) data.mobileNumber = input.mobileNumber;
+
+    if (!user.customerProfile) {
+      const updated = await prisma.customerProfile.create({
+        data: {
+          userId,
+          fullName: data.fullName ?? "",
+          location: data.location ?? "",
+          customerType: data.customerType ?? "",
+          reasonForBooking: data.reasonForBooking ?? "",
+          businessName: data.businessName ?? null,
+          mobileNumber: data.mobileNumber ?? "",
+        },
+      });
+      sendSuccess(res, {
+        message: "Profile updated successfully",
+        profile: updated,
+        user: toPublicUser(user),
+      });
+      return;
+    }
+
+    const updated = await prisma.customerProfile.update({
       where: { userId },
-      create: {
-        userId,
-        fullName: data.fullName ?? "Patron",
-        location: data.location ?? "",
-        customerType: data.customerType ?? "Individual / family",
-        reasonForBooking: data.reasonForBooking ?? "",
-        businessName: data.businessName ?? null,
-        mobileNumber: data.mobileNumber ?? "",
-      },
-      update: data,
+      data,
     });
 
     sendSuccess(res, {

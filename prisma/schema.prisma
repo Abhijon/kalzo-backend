@@ -120,6 +120,7 @@ model ArtistProfile {
   faceVideoPath      String?            @map("face_video_path")
   reels              String[]           @default([])
   primaryReel        Int                @default(0) @map("primary_reel")
+  draftStep          Int                @default(1) @map("draft_step")
 
   verificationStatus VerificationStatus @default(unverified) @map("verification_status")
   rejectionReason    String?            @map("rejection_reason")

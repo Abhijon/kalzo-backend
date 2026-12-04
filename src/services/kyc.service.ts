@@ -18,14 +18,19 @@ export function findProfileByKycClientId(clientId: string) {
   });
 }
 
-export async function initiateDigilocker(userId: string) {
+export async function initiateDigilocker(
+  userId: string,
+  opts: { redirectUrl?: string } = {},
+) {
   const profile = await artistService.ensureProfileByUserId(userId);
 
   if (profile.kycStatus === KYC_STATUS.SUCCESS) {
     throw new ApiError(400, "KYC is already completed");
   }
 
-  const session = await surepass.initializeDigilocker();
+  const session = await surepass.initializeDigilocker({
+    redirectUrl: opts.redirectUrl,
+  });
 
   const updated = await prisma.artistProfile.update({
     where: { userId },

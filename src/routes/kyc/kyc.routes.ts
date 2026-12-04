@@ -262,6 +262,18 @@ router.post(
 
 /**
  * @swagger
+ * /artist/kyc/digilocker/callback:
+ *   get:
+ *     tags: [KYC]
+ *     summary: Mobile deep-link bounce after Surepass Digilocker completion
+ *     responses:
+ *       200:
+ *         description: HTML bridge redirecting to kalzo://kyc/digilocker/return
+ */
+router.get("/artist/kyc/digilocker/callback", kycController.digilockerMobileCallback);
+
+/**
+ * @swagger
  * /webhooks/surepass:
  *   post:
  *     tags: [KYC]

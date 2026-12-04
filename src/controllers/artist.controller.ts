@@ -121,7 +121,8 @@ const profileUpdateSchema = z.object({
   photoPath: z.string().trim().nullable().optional(),
   artPhotoPath: z.string().trim().nullable().optional(),
   faceVideoPath: z.string().trim().nullable().optional(),
-  reels: z.array(z.string().trim()).min(2).max(4).optional(),
+  reels: z.array(z.string().trim()).max(4).optional(),
+  draftStep: z.coerce.number().int().min(1).max(6).optional(),
 });
 
 /** Swagger/multipart sometimes uses curly quotes. */
