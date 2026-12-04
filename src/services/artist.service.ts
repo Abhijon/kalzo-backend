@@ -30,6 +30,7 @@ export type ArtistProfileUpdate = {
   faceVideoPath?: string | null;
   reels?: string[];
   primaryReel?: number;
+  draftStep?: number;
   bankAccountHolder?: string | null;
   bankName?: string | null;
   bankAccountNumber?: string | null;
@@ -63,6 +64,7 @@ export const artistProfileSelect = {
   faceVideoPath: true,
   reels: true,
   primaryReel: true,
+  draftStep: true,
   verificationStatus: true,
   rejectionReason: true,
   kycStatus: true,

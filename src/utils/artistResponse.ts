@@ -43,6 +43,7 @@ export type FlatArtist = {
   faceVideoUrl: string | null;
   reelUrls: string[];
   primaryReel: number;
+  draftStep: number;
   verificationStatus: VerificationStatus;
   rejectionReason: string | null;
   kycStatus: KycStatus;
@@ -89,6 +90,7 @@ type ProfileWithUser = {
   faceVideoPath: string | null;
   reels: string[];
   primaryReel: number;
+  draftStep?: number;
   verificationStatus: VerificationStatus;
   rejectionReason: string | null;
   kycStatus: KycStatus;
@@ -143,6 +145,7 @@ export function toFlatArtist(row: ProfileWithUser): FlatArtist {
     faceVideoUrl: mediaUrl(row.faceVideoPath),
     reelUrls: (row.reels ?? []).map((key) => mediaUrl(key)).filter((u): u is string => Boolean(u)),
     primaryReel: row.primaryReel,
+    draftStep: row.draftStep ?? 1,
     verificationStatus: row.verificationStatus,
     rejectionReason: row.rejectionReason,
     kycStatus: row.kycStatus,
