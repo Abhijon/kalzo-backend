@@ -76,14 +76,15 @@ export async function removeFavorite(
 /**
  * Get all favorited artists for the customer, ordered by most recently saved.
  */
-export async function getFavorites(userId: string): Promise<FavoriteItem[]> {
+export async function getFavorites(userId: string, q?: string): Promise<FavoriteItem[]> {
+  const term = q?.trim().toLowerCase() ?? "";
   const rows = await prisma.customerFavorite.findMany({
     where: { userId },
     include: {
       artistProfile: {
         include: {
           user: {
-            select: { id: true, email: true, isActive: true },
+            select: { id: true, email: true, isActive: true, deletedAt: true },
           },
         },
       },
@@ -92,7 +93,16 @@ export async function getFavorites(userId: string): Promise<FavoriteItem[]> {
   });
 
   return rows
-    .filter((r) => r.artistProfile != null)
+    .filter((r) => r.artistProfile != null && !r.artistProfile.user?.deletedAt)
+    .filter((r) => {
+      if (!term) return true;
+      const a = r.artistProfile;
+      return (
+        (a.stageName ?? "").toLowerCase().includes(term) ||
+        (a.discipline ?? "").toLowerCase().includes(term) ||
+        (a.baseCity ?? "").toLowerCase().includes(term)
+      );
+    })
     .map((r) => ({
       favoriteId: r.id,
       favoritedAt: r.createdAt,

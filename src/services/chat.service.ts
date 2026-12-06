@@ -83,20 +83,61 @@ export async function openOrGetConversation(input: {
   });
 }
 
-export async function listConversationsForUser(userId: string) {
-  const rows = await prisma.conversation.findMany({
-    where: {
-      OR: [{ customerUserId: userId }, { artistUserId: userId }],
-    },
-    orderBy: [{ lastMessageAt: "desc" }, { updatedAt: "desc" }],
-    include: conversationInclude,
-  });
-  return Promise.all(
+export async function listConversationsForUser(
+  userId: string,
+  opts?: { q?: string; limit?: number; offset?: number },
+) {
+  const term = opts?.q?.trim();
+  const where = {
+    OR: [{ customerUserId: userId }, { artistUserId: userId }],
+    ...(term
+      ? {
+          AND: [
+            {
+              OR: [
+                {
+                  artistProfile: {
+                    stageName: { contains: term, mode: "insensitive" as const },
+                  },
+                },
+                {
+                  customer: {
+                    customerProfile: {
+                      fullName: { contains: term, mode: "insensitive" as const },
+                    },
+                  },
+                },
+                {
+                  messages: {
+                    some: {
+                      body: { contains: term, mode: "insensitive" as const },
+                    },
+                  },
+                },
+              ],
+            },
+          ],
+        }
+      : {}),
+  };
+
+  const [rows, totalCount] = await Promise.all([
+    prisma.conversation.findMany({
+      where,
+      orderBy: [{ lastMessageAt: "desc" }, { updatedAt: "desc" }],
+      ...(opts?.limit != null ? { take: opts.limit, skip: opts.offset ?? 0 } : {}),
+      include: conversationInclude,
+    }),
+    prisma.conversation.count({ where }),
+  ]);
+
+  const items = await Promise.all(
     rows.map(async (c) => {
       const unreadCount = await countUnreadForViewer(c, userId);
       return { ...c, unreadCount };
     }),
   );
+  return { rows: items, totalCount };
 }
 
 export async function getConversationForParticipant(
@@ -188,6 +229,7 @@ export async function listMessages(input: {
   conversationId: string;
   limit: number;
   before?: string;
+  q?: string;
 }) {
   const beforeFilter = input.before
     ? await prisma.chatMessage.findFirst({
@@ -196,15 +238,17 @@ export async function listMessages(input: {
       })
     : null;
 
-  return prisma.chatMessage.findMany({
+  const term = input.q?.trim();
+  const rows = await prisma.chatMessage.findMany({
     where: {
       conversationId: input.conversationId,
       ...(beforeFilter
         ? { createdAt: { lt: beforeFilter.createdAt } }
         : {}),
+      ...(term ? { body: { contains: term, mode: "insensitive" } } : {}),
     },
     orderBy: { createdAt: "desc" },
-    take: input.limit,
+    take: input.limit + 1,
     select: {
       id: true,
       body: true,
@@ -215,6 +259,11 @@ export async function listMessages(input: {
       createdAt: true,
     },
   });
+
+  const hasMore = rows.length > input.limit;
+  const trimmed = hasMore ? rows.slice(0, input.limit) : rows;
+  const nextCursor = hasMore && trimmed.length > 0 ? trimmed[trimmed.length - 1]!.id : null;
+  return { rows: trimmed, hasMore, nextCursor };
 }
 
 export type ChatMediaItem = { path: string; mime: string };

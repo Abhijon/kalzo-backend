@@ -7,6 +7,8 @@ export type CustomerProfileInput = {
   reasonForBooking: string;
   businessName?: string;
   mobileNumber: string;
+  photoPath?: string;
+  artPhotoPath?: string;
 };
 
 const customerProfileSelect = {
@@ -17,6 +19,8 @@ const customerProfileSelect = {
   reasonForBooking: true,
   businessName: true,
   mobileNumber: true,
+  photoPath: true,
+  artPhotoPath: true,
 } as const;
 
 export function createCustomer(email: string, roleId: string, profile: CustomerProfileInput) {

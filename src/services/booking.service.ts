@@ -140,9 +140,22 @@ export async function findBookingById(id: string) {
 
 export async function listCustomerBookings(
   customerUserId: string,
-  opts: { limit: number; offset: number },
+  opts: { limit: number; offset: number; status?: BookingStatus; q?: string },
 ) {
-  const where = { customerUserId };
+  const term = opts.q?.trim();
+  const where: Prisma.BookingWhereInput = {
+    customerUserId,
+    ...(opts.status ? { status: opts.status } : {}),
+    ...(term
+      ? {
+          OR: [
+            { address: { contains: term, mode: "insensitive" } },
+            { artist: { stageName: { contains: term, mode: "insensitive" } } },
+            { artist: { baseCity: { contains: term, mode: "insensitive" } } },
+          ],
+        }
+      : {}),
+  };
   const [rawBookings, totalCount] = await Promise.all([
     prisma.booking.findMany({
       where,
@@ -181,12 +194,34 @@ export async function listCustomerBookings(
 /** Artist inbox: only paid bookings (unpaid / order-created stay customer-only). */
 export async function listArtistBookings(
   artistProfileId: string,
-  opts: { limit: number; offset: number; status?: BookingStatus },
+  opts: { limit: number; offset: number; status?: BookingStatus; q?: string },
 ) {
-  const where = {
+  const term = opts.q?.trim();
+  const where: Prisma.BookingWhereInput = {
     artistProfileId,
     paymentStatus: PAYMENT_STATUS.PAID,
     ...(opts.status ? { status: opts.status } : {}),
+    ...(term
+      ? {
+          OR: [
+            { address: { contains: term, mode: "insensitive" } },
+            {
+              customer: {
+                customerProfile: {
+                  fullName: { contains: term, mode: "insensitive" },
+                },
+              },
+            },
+            {
+              customer: {
+                customerProfile: {
+                  location: { contains: term, mode: "insensitive" },
+                },
+              },
+            },
+          ],
+        }
+      : {}),
   };
   const [bookings, totalCount] = await Promise.all([
     prisma.booking.findMany({

@@ -7,15 +7,26 @@ import { paginationMeta, parsePagination } from "../utils/pagination";
 import { sendSuccess } from "../utils/response";
 import { VERIFICATION_STATUS } from "../utils/verification";
 
-const createSchema = z.object({
-  rating: z.number().int().min(1).max(5),
-  body: z.string().trim().min(1, "Please write your review.").max(2000),
-  tags: z
-    .array(z.string().trim().min(1).max(40))
-    .max(12)
-    .optional()
-    .default([]),
-});
+const createSchema = z
+  .object({
+    rating: z.number().int().min(1).max(5),
+    body: z.string().trim().max(2000).optional(),
+    comment: z.string().trim().max(2000).optional(),
+    tags: z
+      .array(z.string().trim().min(1).max(40))
+      .max(12)
+      .optional()
+      .default([]),
+  })
+  .transform((data) => ({
+    rating: data.rating,
+    body: (data.body || data.comment || "").trim(),
+    tags: data.tags,
+  }))
+  .refine((data) => data.body.length >= 1, {
+    message: "Please write your review.",
+    path: ["body"],
+  });
 
 /** POST /bookings/:id/review — customer rates a completed booking */
 export async function createReview(req: Request, res: Response) {

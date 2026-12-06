@@ -6,12 +6,17 @@ import { sendSuccess } from "../utils/response";
 import { ROLES } from "../utils/roles";
 import { UPLOAD_PURPOSES, type UploadPurpose } from "../utils/upload";
 
-const CHAT_UPLOAD_PURPOSES = new Set<UploadPurpose>(["chatImage", "chatVideo"]);
+const CUSTOMER_UPLOAD_PURPOSES = new Set<UploadPurpose>([
+  "photo",
+  "artPhoto",
+  "chatImage",
+  "chatVideo",
+]);
 
 function assertUploadPurposeAllowed(role: string | undefined, purpose: UploadPurpose) {
   if (role === ROLES.ARTIST) return;
-  if (CHAT_UPLOAD_PURPOSES.has(purpose)) return;
-  throw new ApiError(403, "Customers may only upload chat media");
+  if (CUSTOMER_UPLOAD_PURPOSES.has(purpose)) return;
+  throw new ApiError(403, "Customers may only upload profile, cover, or chat media");
 }
 
 const startSchema = z.object({
@@ -61,6 +66,7 @@ export async function startUpload(req: Request, res: Response) {
 
   const result = await mediaService.startDirectUpload({
     userId: req.user!.id,
+    role: req.user?.role,
     purpose: parsed.data.purpose,
     contentType: parsed.data.contentType,
     fileSize: parsed.data.fileSize,

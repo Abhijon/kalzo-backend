@@ -270,5 +270,6 @@ router.get("/me", authenticate, authController.getMe);
  *             schema: { $ref: '#/components/schemas/Error' }
  */
 router.patch("/me", authenticate, authController.updateMe);
+router.delete("/me", authenticate, authController.deleteMe);
 
 export default router;

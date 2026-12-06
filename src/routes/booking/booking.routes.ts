@@ -572,6 +572,13 @@ router.post(
   bookingController.instantRefund,
 );
 
+router.post(
+  "/bookings/:id/cancel",
+  ...customerOnly,
+  validateParams(uuidParam),
+  bookingController.cancelBooking,
+);
+
 /**
  * @swagger
  * /artist/bookings:
