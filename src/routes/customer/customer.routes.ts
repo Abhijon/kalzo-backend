@@ -13,6 +13,8 @@ const customerSignupSchema = z.object({
   businessName: z.string().trim().max(120).optional(),
   email: z.email(),
   mobileNumber: z.string().regex(/^\d{10}$/, "Mobile number must be 10 digits"),
+  photoPath: z.string().trim().max(500).optional(),
+  artPhotoPath: z.string().trim().max(500).optional(),
 });
 
 /**
