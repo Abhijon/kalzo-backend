@@ -200,6 +200,8 @@ export function parseLocationTier(raw: unknown): LocationTier | undefined {
   return undefined;
 }
 
+export type ArtistSortOption = "latest" | "rate_asc" | "rate_desc" | "rating_desc" | "name_asc";
+
 export async function listProfiles(opts: {
   limit: number;
   offset: number;
@@ -210,14 +212,20 @@ export async function listProfiles(opts: {
   state?: string;
   /** Narrow city/state match: all | current | base | preferred */
   tier?: LocationTier;
+  q?: string;
+  minRate?: number;
   maxRate?: number;
+  minRating?: number;
+  sort?: ArtistSortOption;
   /** At least one recurring weekday is active (Any day filter). */
   anyDay?: boolean;
   /** Calendar date → filter artists whose recurring weekday is active that day. */
   date?: Date;
   weekday?: number;
 }) {
-  const and: Prisma.ArtistProfileWhereInput[] = [];
+  const and: Prisma.ArtistProfileWhereInput[] = [
+    { user: { deletedAt: null } },
+  ];
   const tier: LocationTier = opts.tier ?? "all";
 
   if (opts.verificationStatus) {
@@ -229,8 +237,32 @@ export async function listProfiles(opts: {
   if (opts.subcategory) {
     and.push({ subcategory: { equals: opts.subcategory, mode: "insensitive" } });
   }
-  if (opts.maxRate != null) {
-    and.push({ rateInr: { lte: opts.maxRate } });
+  if (opts.q) {
+    const term = opts.q.trim();
+    if (term) {
+      and.push({
+        OR: [
+          { stageName: { contains: term, mode: "insensitive" } },
+          { discipline: { contains: term, mode: "insensitive" } },
+          { subcategory: { contains: term, mode: "insensitive" } },
+          { bio: { contains: term, mode: "insensitive" } },
+          { baseCity: { contains: term, mode: "insensitive" } },
+          { currentCity: { contains: term, mode: "insensitive" } },
+          stringArrayHasInsensitive("preferredCities", term),
+        ],
+      });
+    }
+  }
+  if (opts.minRate != null || opts.maxRate != null) {
+    and.push({
+      rateInr: {
+        ...(opts.minRate != null ? { gte: opts.minRate } : {}),
+        ...(opts.maxRate != null ? { lte: opts.maxRate } : {}),
+      },
+    });
+  }
+  if (opts.minRating != null) {
+    and.push({ avgRating: { gte: opts.minRating } });
   }
   if (opts.city) {
     and.push(cityTierWhere(opts.city, tier));
@@ -276,11 +308,26 @@ export async function listProfiles(opts: {
   }
 
   const where: Prisma.ArtistProfileWhereInput = and.length ? { AND: and } : {};
+  const orderBy: Prisma.ArtistProfileOrderByWithRelationInput[] = (() => {
+    switch (opts.sort) {
+      case "rate_asc":
+        return [{ rateInr: { sort: "asc", nulls: "last" } }, { updatedAt: "desc" }];
+      case "rate_desc":
+        return [{ rateInr: { sort: "desc", nulls: "last" } }, { updatedAt: "desc" }];
+      case "rating_desc":
+        return [{ avgRating: "desc" }, { reviewCount: "desc" }, { updatedAt: "desc" }];
+      case "name_asc":
+        return [{ stageName: { sort: "asc", nulls: "last" } }, { updatedAt: "desc" }];
+      case "latest":
+      default:
+        return [{ updatedAt: "desc" }];
+    }
+  })();
 
   const [artists, totalCount] = await Promise.all([
     prisma.artistProfile.findMany({
       where,
-      orderBy: { updatedAt: "desc" },
+      orderBy,
       skip: opts.offset,
       take: opts.limit,
       select: listSelect,

@@ -10,6 +10,7 @@ import {
 import { ApiError } from "../utils/apiError";
 import { isAllowedUploadContentType, normalizeContentType } from "../utils/upload";
 import { offPlatformContact } from "../utils/chatFilter";
+import { paginationMeta, parsePagination } from "../utils/pagination";
 import { sendSuccess } from "../utils/response";
 import { ROLES } from "../utils/roles";
 
@@ -139,9 +140,20 @@ export async function openConversation(req: Request, res: Response) {
 /** GET /conversations — list for current user */
 export async function listConversations(req: Request, res: Response) {
   const userId = req.user!.id;
-  const rows = await chatService.listConversationsForUser(userId);
+  const hasPagination = req.query.page != null || req.query.limit != null;
+  const q = parsePagination({
+    page: req.query.page ?? 1,
+    limit: req.query.limit ?? 50,
+  });
+  const search = String(req.query.q ?? req.query.search ?? "").trim() || undefined;
+
+  const { rows, totalCount } = await chatService.listConversationsForUser(userId, {
+    q: search,
+    ...(hasPagination ? { limit: q.limit, offset: q.offset } : {}),
+  });
   sendSuccess(res, {
     conversations: rows.map((c) => toConversationDto(c, userId)),
+    pagination: paginationMeta(totalCount, q),
   });
 }
 
@@ -171,10 +183,12 @@ export async function listMessages(req: Request, res: Response) {
     100,
   );
   const before = String(req.query.before ?? "").trim() || undefined;
-  const rows = await chatService.listMessages({
+  const q = String(req.query.q ?? req.query.search ?? "").trim() || undefined;
+  const { rows, hasMore, nextCursor } = await chatService.listMessages({
     conversationId: id,
     limit,
     before,
+    q,
   });
 
   // Mark room as seen when a participant opens/refreshes messages.
@@ -223,6 +237,8 @@ export async function listMessages(req: Request, res: Response) {
     messages,
     meetings: [] as unknown[],
     userId,
+    hasMore,
+    nextCursor,
   });
 }
 
