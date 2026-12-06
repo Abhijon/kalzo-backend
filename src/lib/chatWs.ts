@@ -1,5 +1,6 @@
 import type { Server as HttpServer } from "http";
 import { WebSocketServer, WebSocket } from "ws";
+import { prisma } from "./prisma";
 import { verifyToken } from "./jwt";
 
 type ClientMeta = {
@@ -147,7 +148,7 @@ export function attachChatWebSocket(server: HttpServer) {
       return;
     }
 
-    ws.on("message", (raw) => {
+    ws.on("message", async (raw) => {
       const meta = clients.get(ws);
       if (!meta) return;
       let data: { type?: string; conversationId?: string };
@@ -160,8 +161,34 @@ export function attachChatWebSocket(server: HttpServer) {
       if (!conversationId) return;
 
       if (data.type === "join") {
-        joinRoom(conversationId, ws);
-        sendJson(ws, { type: "joined", conversationId });
+        try {
+          const allowed = await prisma.conversation.findFirst({
+            where: {
+              id: conversationId,
+              OR: [
+                { customerUserId: meta.userId },
+                { artistUserId: meta.userId },
+              ],
+            },
+            select: { id: true },
+          });
+          if (!allowed) {
+            sendJson(ws, {
+              type: "error",
+              conversationId,
+              message: "Not authorized for this conversation",
+            });
+            return;
+          }
+          joinRoom(conversationId, ws);
+          sendJson(ws, { type: "joined", conversationId });
+        } catch {
+          sendJson(ws, {
+            type: "error",
+            conversationId,
+            message: "Unable to join conversation",
+          });
+        }
         return;
       }
       if (data.type === "leave") {
