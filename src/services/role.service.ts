@@ -7,7 +7,8 @@ export function findRoleByName(name: string) {
 export async function findUserRoleName(userId: string): Promise<string | null> {
   const user = await prisma.user.findUnique({
     where: { id: userId },
-    select: { role: { select: { name: true } } },
+    select: { deletedAt: true, role: { select: { name: true } } },
   });
-  return user?.role.name ?? null;
+  if (!user || user.deletedAt) return null;
+  return user.role.name ?? null;
 }
