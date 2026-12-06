@@ -263,11 +263,36 @@ export async function listVerifiedArtists(req: Request, res: Response) {
       'tier must be one of: all, current, base, preferred (aliases: visiting, pref)',
     );
   }
+  const queryText = String(req.query.q ?? req.query.search ?? "").trim() || undefined;
+  const minRateRaw = req.query.minRate != null ? Number(req.query.minRate) : undefined;
+  const minRate =
+    minRateRaw != null && Number.isFinite(minRateRaw) && minRateRaw > 0
+      ? Math.floor(minRateRaw)
+      : undefined;
   const maxRateRaw = req.query.maxRate != null ? Number(req.query.maxRate) : undefined;
   const maxRate =
     maxRateRaw != null && Number.isFinite(maxRateRaw) && maxRateRaw > 0
       ? Math.floor(maxRateRaw)
       : undefined;
+  const minRatingRaw = req.query.minRating != null ? Number(req.query.minRating) : undefined;
+  const minRating =
+    minRatingRaw != null &&
+    Number.isFinite(minRatingRaw) &&
+    minRatingRaw > 0 &&
+    minRatingRaw <= 5
+      ? minRatingRaw
+      : undefined;
+  const sortRaw = String(req.query.sort ?? "").trim().toLowerCase();
+  const allowedSorts: readonly artistService.ArtistSortOption[] = [
+    "latest",
+    "rate_asc",
+    "rate_desc",
+    "rating_desc",
+    "name_asc",
+  ];
+  const sort = allowedSorts.includes(sortRaw as artistService.ArtistSortOption)
+    ? (sortRaw as artistService.ArtistSortOption)
+    : undefined;
   const anyDayRaw = String(req.query.anyDay ?? "")
     .trim()
     .toLowerCase();
@@ -296,7 +321,11 @@ export async function listVerifiedArtists(req: Request, res: Response) {
     city,
     state,
     tier: tier ?? "all",
+    q: queryText,
+    minRate,
     maxRate,
+    minRating,
+    sort,
     anyDay: anyDay || undefined,
     date,
     weekday: weekday ?? undefined,
