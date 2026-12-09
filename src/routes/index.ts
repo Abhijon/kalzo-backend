@@ -14,6 +14,7 @@ import reviewRoutes from "./review/review.routes";
 import notificationRoutes from "./notification/notification.routes";
 import chatRoutes from "./chat/chat.routes";
 import walletRoutes from "./wallet/wallet.routes";
+import supportRoutes from "./support/support.routes";
 
 const router = Router();
 
@@ -32,5 +33,6 @@ router.use("/", catalogRoutes);
 router.use("/", kycRoutes);
 router.use("/", adminRoutes);
 router.use("/", mediaRoutes);
+router.use("/", supportRoutes);
 
 export default router;

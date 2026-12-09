@@ -31,6 +31,8 @@ model User {
   customerConversations Conversation[] @relation("ConversationCustomer")
   artistConversations   Conversation[] @relation("ConversationArtist")
   sentMessages          ChatMessage[]  @relation("MessageSender")
+  supportTickets              SupportTicket[]
+  supportTicketActivities     SupportTicketActivity[] @relation("SupportTicketActivityActor")
   createdAt       DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt       DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -462,4 +464,46 @@ model ChatMessage {
   @@index([conversationId, createdAt])
   @@index([senderUserId])
   @@map("chat_messages")
+}
+
+enum SupportTicketStatus {
+  pending
+  resolved
+}
+
+model SupportTicket {
+  id         String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  number     String              @unique
+  userId     String              @map("user_id") @db.Uuid
+  user       User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  bookingId  String?             @map("booking_id") @db.Uuid
+  category   String
+  subject    String
+  body       String
+  status     SupportTicketStatus @default(pending)
+  activities SupportTicketActivity[]
+  createdAt  DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt  DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@index([userId])
+  @@index([status])
+  @@index([createdAt])
+  @@map("support_tickets")
+}
+
+model SupportTicketActivity {
+  id           String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  ticketId     String               @map("ticket_id") @db.Uuid
+  ticket       SupportTicket        @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  actorUserId  String?              @map("actor_user_id") @db.Uuid
+  actor        User?                @relation("SupportTicketActivityActor", fields: [actorUserId], references: [id], onDelete: SetNull)
+  fromStatus   SupportTicketStatus?
+  toStatus     SupportTicketStatus
+  label        String
+  reason       String?
+  createdAt    DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([ticketId])
+  @@index([createdAt])
+  @@map("support_ticket_activities")
 }
