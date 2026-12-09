@@ -1,6 +1,7 @@
 import type { SupportTicketStatus } from "@prisma/client";
 import { prisma } from "../lib/prisma";
 import { ApiError } from "../utils/apiError";
+import * as supportNotify from "./supportNotify.service";
 
 export const SUPPORT_TICKET_CATEGORIES = [
   "Booking inquiry",
@@ -298,6 +299,11 @@ export async function updateStatus(input: {
       },
     }),
   ]);
+
+  void supportNotify.notifyUserSupportStatus({
+    ticketId: input.ticketId,
+    status: toStatus,
+  });
 
   return getAdmin(input.ticketId);
 }

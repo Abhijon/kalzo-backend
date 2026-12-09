@@ -2,7 +2,14 @@ import { env } from "../config/env";
 import { getFirebaseMessaging } from "../lib/firebase";
 import * as deviceService from "./device.service";
 
-export type PushKind = "booking" | "payment" | "rating" | "meeting" | "chat" | "system";
+export type PushKind =
+  | "booking"
+  | "payment"
+  | "rating"
+  | "meeting"
+  | "chat"
+  | "support"
+  | "system";
 
 export type NotifyInput = {
   userId: string;
@@ -11,6 +18,7 @@ export type NotifyInput = {
   body: string;
   bookingId?: string | null;
   conversationId?: string | null;
+  ticketId?: string | null;
   data?: Record<string, string>;
 };
 
@@ -29,10 +37,14 @@ export function pushPathFor(input: {
   audience?: string;
   bookingId?: string | null;
   conversationId?: string | null;
+  ticketId?: string | null;
   explicitPath?: string | null;
 }): string {
   const explicit = input.explicitPath?.trim() || "";
   if (explicit.startsWith("/")) return explicit;
+
+  const ticketId = input.ticketId?.trim() || "";
+  if (ticketId) return `/support?ticket=${encodeURIComponent(ticketId)}`;
 
   const conversationId = input.conversationId?.trim() || "";
   if (conversationId) return `/conversations/${conversationId}`;
@@ -89,6 +101,7 @@ export async function notifyUser(input: NotifyInput) {
       audience: input.data?.audience,
       bookingId: input.bookingId,
       conversationId: input.conversationId ?? input.data?.conversationId,
+      ticketId: input.ticketId ?? input.data?.ticketId,
       explicitPath: input.data?.url || input.data?.path,
     });
     const absoluteLink = `${frontendOrigin()}${path}`;
@@ -102,6 +115,9 @@ export async function notifyUser(input: NotifyInput) {
       // Relative for SPA; absolute as fallback when SW/browser only keep `link`
       link: absoluteLink,
       ...(input.bookingId ? { bookingId: input.bookingId } : {}),
+      ...(input.ticketId || input.data?.ticketId
+        ? { ticketId: input.ticketId || input.data?.ticketId || "" }
+        : {}),
       ...(input.conversationId || input.data?.conversationId
         ? {
             conversationId:
