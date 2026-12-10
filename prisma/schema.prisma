@@ -497,8 +497,8 @@ model SupportTicketActivity {
   ticket       SupportTicket        @relation(fields: [ticketId], references: [id], onDelete: Cascade)
   actorUserId  String?              @map("actor_user_id") @db.Uuid
   actor        User?                @relation("SupportTicketActivityActor", fields: [actorUserId], references: [id], onDelete: SetNull)
-  fromStatus   SupportTicketStatus?
-  toStatus     SupportTicketStatus
+  fromStatus   SupportTicketStatus? @map("from_status")
+  toStatus     SupportTicketStatus  @map("to_status")
   label        String
   reason       String?
   createdAt    DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
