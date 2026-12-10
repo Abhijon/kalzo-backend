@@ -43,9 +43,12 @@ export function normalizeObjectKey(input: string): string {
   return cleaned;
 }
 
-/** Absolute browser URL for an S3 object key. */
+/** Absolute browser URL for an S3 object key (or pass-through for full http(s) URLs). */
 export function publicUrl(key: string): string {
-  const safe = normalizeObjectKey(key);
+  const raw = String(key || "").trim();
+  // Seed / external dummy media may store full URLs — return them unchanged.
+  if (/^https?:\/\//i.test(raw)) return raw;
+  const safe = normalizeObjectKey(raw);
   if (!safe) return "";
   return s3ObjectUrl(safe);
 }
@@ -60,20 +63,23 @@ function keyPrefix(): string {
   return env.S3_KEY_PREFIX.replace(/^\/+|\/+$/g, "");
 }
 
-function keyPrefixForPurpose(purpose: UploadPurpose): string {
+function keyPrefixForPurpose(purpose: UploadPurpose, role?: string): string {
   if (purpose === "chatImage" || purpose === "chatVideo") return "chat-images";
+  if (role === "CUSTOMER" && (purpose === "photo" || purpose === "artPhoto")) {
+    return "customer-profile-images";
+  }
   return keyPrefix();
 }
 
 /** Keys must live under {prefix}/{userId}/… */
 export function assertOwnedMediaKey(userId: string, key: string): string {
   const safe = normalizeObjectKey(key);
-  const allowedPrefixes = [keyPrefix(), "chat-images"];
+  const allowedPrefixes = [keyPrefix(), "customer-profile-images", "chat-images"];
   const isOwned = allowedPrefixes.some((prefix) =>
     safe.startsWith(`${prefix}/${userId}/`),
   );
   if (!safe || !isOwned) {
-    throw new ApiError(400, "Invalid media key for this artist");
+    throw new ApiError(400, "Invalid media key for this account");
   }
   return safe;
 }
@@ -95,9 +101,10 @@ function buildObjectKey(
   userId: string,
   contentType: string,
   purpose?: UploadPurpose,
+  role?: string,
 ): string {
   const ext = extForMime(contentType);
-  const prefix = purpose ? keyPrefixForPurpose(purpose) : keyPrefix();
+  const prefix = purpose ? keyPrefixForPurpose(purpose, role) : keyPrefix();
   return `${prefix}/${userId}/${randomUUID()}.${ext}`;
 }
 
@@ -126,6 +133,7 @@ export async function saveArtistMedia(userId: string, file: Express.Multer.File)
 
 export type StartUploadInput = {
   userId: string;
+  role?: string;
   purpose: UploadPurpose;
   contentType: string;
   fileSize: number;
@@ -165,7 +173,12 @@ export async function startDirectUpload(
     throw new ApiError(400, "File is too large (max 100 MB per file)");
   }
 
-  const chatAwareKey = buildObjectKey(input.userId, contentType, input.purpose);
+  const chatAwareKey = buildObjectKey(
+    input.userId,
+    contentType,
+    input.purpose,
+    input.role,
+  );
   const expiresIn = UPLOAD_URL_EXPIRES_IN;
 
   if (input.fileSize <= UPLOAD_PART_SIZE) {

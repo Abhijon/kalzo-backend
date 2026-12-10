@@ -1,8 +1,12 @@
 import type { Request, Response } from "express";
+import { z } from "zod";
 import * as authService from "../services/auth.service";
+import * as mediaService from "../services/media.service";
 import { env } from "../config/env";
 import { signToken } from "../lib/jwt";
 import { ApiError } from "../utils/apiError";
+import { toFlatArtist } from "../utils/artistResponse";
+import { toCustomerProfileDto } from "../utils/customerResponse";
 import { assertCanSendOtp, markOtpSent, OTP_COOLDOWN_SECONDS } from "../utils/otpCooldown";
 import { sendSuccess } from "../utils/response";
 import { toPublicUser } from "../utils/user";
@@ -87,11 +91,54 @@ export async function getMe(req: Request, res: Response) {
   if (!found) throw new ApiError(404, "User not found");
 
   const { customerProfile, artistProfile, ...user } = found;
+  const profile = customerProfile
+    ? toCustomerProfileDto(customerProfile)
+    : artistProfile
+      ? toFlatArtist({
+          ...artistProfile,
+          user: { id: user.id, email: user.email, isActive: user.isActive },
+        })
+      : null;
+
   sendSuccess(res, {
     user: toPublicUser(user),
-    profile: customerProfile ?? artistProfile,
+    profile,
   });
 }
+
+const blankToUndefined = (v: unknown) =>
+  typeof v === "string" && v.trim() === "" ? undefined : v;
+
+const customerProfilePatchSchema = z.object({
+  fullName: z.preprocess(
+    blankToUndefined,
+    z.string().trim().min(1, "Full name is required").max(100).optional(),
+  ),
+  location: z.preprocess(
+    blankToUndefined,
+    z.string().trim().min(1, "Location is required").max(120).optional(),
+  ),
+  customerType: z.preprocess(
+    blankToUndefined,
+    z.string().trim().min(1, "Client type is required").max(80).optional(),
+  ),
+  reasonForBooking: z.preprocess(
+    blankToUndefined,
+    z.string().trim().min(1, "Reason for booking is required").max(160).optional(),
+  ),
+  businessName: z.string().trim().max(120).nullable().optional(),
+  mobileNumber: z.preprocess(
+    blankToUndefined,
+    z
+      .string()
+      .trim()
+      .transform((v) => v.replace(/^(\+91|91)[\s-]?/, "").replace(/\s+/g, ""))
+      .pipe(z.string().regex(/^\d{10}$/, "Mobile number must be 10 digits"))
+      .optional(),
+  ),
+  photoPath: z.string().trim().max(500).nullable().optional(),
+  artPhotoPath: z.string().trim().max(500).nullable().optional(),
+});
 
 export async function updateMe(req: Request, res: Response) {
   const userId = req.user!.id;
@@ -100,32 +147,86 @@ export async function updateMe(req: Request, res: Response) {
 
   const role = user.role?.name;
   if (role === ROLES.CUSTOMER) {
-    const { fullName, location, customerType, reasonForBooking, businessName, mobileNumber } = req.body;
-    const data: Record<string, any> = {};
-    if (typeof fullName === "string" && fullName.trim()) data.fullName = fullName.trim();
-    if (typeof location === "string" && location.trim()) data.location = location.trim();
-    if (typeof customerType === "string" && customerType.trim()) data.customerType = customerType.trim();
-    if (typeof reasonForBooking === "string" && reasonForBooking.trim()) data.reasonForBooking = reasonForBooking.trim();
-    if (typeof businessName === "string") data.businessName = businessName.trim();
-    if (typeof mobileNumber === "string" && mobileNumber.trim()) data.mobileNumber = mobileNumber.trim();
+    const rawBody = { ...(req.body ?? {}) };
+    if (rawBody.photoPath === "") rawBody.photoPath = null;
+    if (rawBody.artPhotoPath === "") rawBody.artPhotoPath = null;
+
+    const parsed = customerProfilePatchSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0];
+      throw new ApiError(400, issue?.message ?? "Invalid profile fields");
+    }
+
+    const input = parsed.data;
+    const keysToVerify: string[] = [];
+    const oldKeysToDelete: string[] = [];
+    const existing = user.customerProfile;
+
+    if (
+      input.photoPath !== undefined &&
+      input.photoPath !== (existing?.photoPath ?? null)
+    ) {
+      if (input.photoPath) keysToVerify.push(input.photoPath);
+      if (existing?.photoPath) oldKeysToDelete.push(existing.photoPath);
+    }
+    if (
+      input.artPhotoPath !== undefined &&
+      input.artPhotoPath !== (existing?.artPhotoPath ?? null)
+    ) {
+      if (input.artPhotoPath) keysToVerify.push(input.artPhotoPath);
+      if (existing?.artPhotoPath) oldKeysToDelete.push(existing.artPhotoPath);
+    }
+
+    if (keysToVerify.length > 0) {
+      await mediaService.assertOwnedMediaKeysExist(userId, keysToVerify);
+    }
+
+    const updateData = {
+      ...(input.fullName !== undefined ? { fullName: input.fullName } : {}),
+      ...(input.location !== undefined ? { location: input.location } : {}),
+      ...(input.customerType !== undefined
+        ? { customerType: input.customerType }
+        : {}),
+      ...(input.reasonForBooking !== undefined
+        ? { reasonForBooking: input.reasonForBooking }
+        : {}),
+      ...(input.businessName !== undefined
+        ? { businessName: input.businessName || null }
+        : {}),
+      ...(input.mobileNumber !== undefined
+        ? { mobileNumber: input.mobileNumber }
+        : {}),
+      ...(input.photoPath !== undefined
+        ? { photoPath: input.photoPath || null }
+        : {}),
+      ...(input.artPhotoPath !== undefined
+        ? { artPhotoPath: input.artPhotoPath || null }
+        : {}),
+    };
 
     const updated = await prisma.customerProfile.upsert({
       where: { userId },
       create: {
         userId,
-        fullName: data.fullName ?? "Patron",
-        location: data.location ?? "",
-        customerType: data.customerType ?? "Individual / family",
-        reasonForBooking: data.reasonForBooking ?? "",
-        businessName: data.businessName ?? null,
-        mobileNumber: data.mobileNumber ?? "",
+        fullName: input.fullName ?? "Patron",
+        location: input.location ?? "",
+        customerType: input.customerType ?? "Individual / family",
+        reasonForBooking: input.reasonForBooking ?? "",
+        businessName: input.businessName ? input.businessName : null,
+        mobileNumber: input.mobileNumber ?? "",
+        photoPath: input.photoPath ? input.photoPath : null,
+        artPhotoPath: input.artPhotoPath ? input.artPhotoPath : null,
       },
-      update: data,
+      update: updateData,
     });
+
+    if (oldKeysToDelete.length > 0) {
+      await mediaService.deleteMediaMany(oldKeysToDelete);
+    }
 
     sendSuccess(res, {
       message: "Profile updated successfully",
-      profile: updated,
+      profile: toCustomerProfileDto(updated),
       user: toPublicUser(user),
     });
     return;
@@ -133,9 +234,24 @@ export async function updateMe(req: Request, res: Response) {
 
   sendSuccess(res, {
     message: "Profile updated",
-    profile: user.customerProfile ?? user.artistProfile,
+    profile: user.customerProfile
+      ? toCustomerProfileDto(user.customerProfile)
+      : user.artistProfile
+        ? toFlatArtist({
+            ...user.artistProfile,
+            user: { id: user.id, email: user.email, isActive: user.isActive },
+          })
+        : null,
     user: toPublicUser(user),
   });
+}
+
+export async function deleteMe(req: Request, res: Response) {
+  const { deletedKeys } = await authService.softDeleteUserAccount(req.user!.id);
+  if (deletedKeys.length > 0) {
+    await mediaService.deleteMediaMany(deletedKeys);
+  }
+  sendSuccess(res, { message: "Account deleted successfully." });
 }
 
 /**

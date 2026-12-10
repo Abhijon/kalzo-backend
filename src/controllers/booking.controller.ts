@@ -135,9 +135,22 @@ export async function createBooking(req: Request, res: Response) {
 
 export async function listMyBookings(req: Request, res: Response) {
   const q = parsePagination(req.query);
+  const rawStatus = req.query.status != null ? String(req.query.status).trim() : "";
+  let status: BookingStatusValue | undefined;
+  if (rawStatus && rawStatus !== "all") {
+    if (!BOOKING_STATUSES.includes(rawStatus as BookingStatusValue)) {
+      throw new ApiError(
+        400,
+        `status must be one of: ${BOOKING_STATUSES.join(", ")}`,
+      );
+    }
+    status = rawStatus as BookingStatusValue;
+  }
+  const search = String(req.query.q ?? req.query.search ?? "").trim() || undefined;
+
   const { bookings, totalCount } = await bookingService.listCustomerBookings(
     req.user!.id,
-    { limit: q.limit, offset: q.offset },
+    { limit: q.limit, offset: q.offset, status, q: search },
   );
   sendSuccess(res, {
     bookings: bookings.map((b) => toBookingDto(b, "customer")),
@@ -201,9 +214,10 @@ export async function listArtistBookings(req: Request, res: Response) {
     status = raw as BookingStatusValue;
   }
 
+  const search = String(req.query.q ?? req.query.search ?? "").trim() || undefined;
   const { bookings, totalCount } = await bookingService.listArtistBookings(
     profile.id,
-    { limit: q.limit, offset: q.offset, status },
+    { limit: q.limit, offset: q.offset, status, q: search },
   );
   sendSuccess(res, {
     status: status ?? "all",
@@ -820,6 +834,135 @@ export async function instantRefund(req: Request, res: Response) {
     success: true,
     refundId,
     amountInr,
+    booking: toBookingDto(updated, "customer"),
+  });
+}
+
+/** POST /bookings/:id/cancel — Patron cancels a pre-arrival booking (with Razorpay refund if paid). */
+export async function cancelBooking(req: Request, res: Response) {
+  const booking = await bookingService.findBookingById(String(req.params.id));
+  if (!booking) throw new ApiError(404, "Booking not found");
+  if (booking.customerUserId !== req.user!.id) {
+    throw new ApiError(403, "You do not have access to this booking");
+  }
+
+  if (booking.status === BOOKING_STATUS.CANCELLED) {
+    sendSuccess(res, {
+      success: true,
+      alreadyCancelled: true,
+      booking: toBookingDto(booking, "customer"),
+    });
+    return;
+  }
+
+  const cancellable: BookingStatusValue[] = [
+    BOOKING_STATUS.PENDING,
+    BOOKING_STATUS.ACCEPTED,
+    BOOKING_STATUS.REJECTED,
+    BOOKING_STATUS.ARTIST_UNAVAILABLE,
+  ];
+  if (!cancellable.includes(booking.status as BookingStatusValue)) {
+    throw new ApiError(
+      409,
+      "Bookings cannot be cancelled after the artist has arrived or completed the event.",
+    );
+  }
+
+  const paidAmount =
+    booking.paymentStatus === PAYMENT_STATUS.PAID ? effectiveTotalPaidInr(booking) : 0;
+
+  if (paidAmount > 0 && booking.razorpayPaymentId) {
+    const claimed = await prisma.booking.updateMany({
+      where: {
+        id: booking.id,
+        refundStatus: {
+          in: [
+            REFUND_STATUS.NONE,
+            REFUND_STATUS.PARTIAL_REFUNDED,
+            REFUND_STATUS.FAILED,
+          ],
+        },
+        status: { in: cancellable },
+      },
+      data: { refundError: "processing" },
+    });
+    if (claimed.count === 0) {
+      throw new ApiError(409, "Cancellation or refund already in progress");
+    }
+
+    let refundId: string;
+    try {
+      if (booking.supplementaryPaymentId && (booking.supplementaryAmountInr ?? 0) > 0) {
+        const suppAmount = booking.supplementaryAmountInr!;
+        await paymentService.executeInstantRazorpayRefund({
+          razorpayPaymentId: booking.supplementaryPaymentId,
+          amountInr: suppAmount,
+          notes: { bookingId: booking.id, reason: "patron_booking_cancel_supplementary" },
+        });
+        const baseRefund = paidAmount - suppAmount;
+        if (baseRefund > 0) {
+          const r = await paymentService.executeInstantRazorpayRefund({
+            razorpayPaymentId: booking.razorpayPaymentId,
+            amountInr: baseRefund,
+            notes: { bookingId: booking.id, reason: "patron_booking_cancel" },
+          });
+          refundId = r.id;
+        } else {
+          refundId = booking.supplementaryPaymentId;
+        }
+      } else {
+        const r = await paymentService.executeInstantRazorpayRefund({
+          razorpayPaymentId: booking.razorpayPaymentId,
+          amountInr: paidAmount,
+          notes: { bookingId: booking.id, reason: "patron_booking_cancel" },
+        });
+        refundId = r.id;
+      }
+    } catch (err) {
+      await bookingService.updateBookingFields(booking.id, {
+        refundStatus:
+          booking.refundStatus === REFUND_STATUS.PARTIAL_REFUNDED
+            ? REFUND_STATUS.PARTIAL_REFUNDED
+            : REFUND_STATUS.FAILED,
+        refundError: err instanceof ApiError ? err.message : "Razorpay refund failed",
+      });
+      throw err;
+    }
+
+    const updated = await bookingService.updateBookingFields(booking.id, {
+      status: BOOKING_STATUS.CANCELLED,
+      refundStatus: REFUND_STATUS.REFUNDED,
+      refundAmountInr: (booking.refundAmountInr || 0) + paidAmount,
+      totalPaidInr: 0,
+      amountInr: 0,
+      refundRazorpayId: booking.refundRazorpayId
+        ? `${booking.refundRazorpayId}, ${refundId}`
+        : refundId,
+      refundProcessedAt: new Date(),
+      refundError: null,
+      pendingReassignArtistId: null,
+      supplementaryOrderId: null,
+      supplementaryPaymentId: null,
+      supplementaryAmountInr: 0,
+    });
+
+    sendSuccess(res, {
+      success: true,
+      refundId,
+      amountInr: paidAmount,
+      message: "Booking cancelled and refund initiated.",
+      booking: toBookingDto(updated, "customer"),
+    });
+    return;
+  }
+
+  const updated = await bookingService.updateBookingStatus(
+    booking.id,
+    BOOKING_STATUS.CANCELLED,
+  );
+  sendSuccess(res, {
+    success: true,
+    message: "Booking cancelled.",
     booking: toBookingDto(updated, "customer"),
   });
 }

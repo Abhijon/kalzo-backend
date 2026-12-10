@@ -1,17 +1,31 @@
 import type { Request, Response } from "express";
 import * as favoriteService from "../services/favorite.service";
 import { ApiError } from "../utils/apiError";
+import { paginationMeta, parsePagination } from "../utils/pagination";
 import { sendSuccess } from "../utils/response";
 
 /**
- * GET /favorites — list all favorited artists for the authenticated customer.
+ * GET /favorites — list favorited artists for the authenticated customer.
  */
 export async function listFavorites(req: Request, res: Response) {
   const userId = req.user?.id;
   if (!userId) throw new ApiError(401, "Unauthorized");
 
-  const favorites = await favoriteService.getFavorites(userId);
-  sendSuccess(res, { favorites });
+  const hasPagination = req.query.page != null || req.query.limit != null;
+  const q = parsePagination({
+    page: req.query.page ?? 1,
+    limit: req.query.limit ?? 50,
+  });
+  const search = String(req.query.q ?? req.query.search ?? "").trim() || undefined;
+
+  const allFavorites = await favoriteService.getFavorites(userId, search);
+  const favorites = hasPagination
+    ? allFavorites.slice(q.offset, q.offset + q.limit)
+    : allFavorites;
+  sendSuccess(res, {
+    favorites,
+    pagination: paginationMeta(allFavorites.length, q),
+  });
 }
 
 /**

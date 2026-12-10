@@ -12,6 +12,8 @@ export type PaginationMeta = {
   limit: number;
   totalCount: number;
   totalPages: number;
+  hasNextPage: boolean;
+  hasPrevPage: boolean;
 };
 
 const paginationSchema = z.object({
@@ -32,10 +34,13 @@ export function parsePagination(query: unknown): PaginationQuery {
 }
 
 export function paginationMeta(totalCount: number, q: PaginationQuery): PaginationMeta {
+  const totalPages = totalCount === 0 ? 0 : Math.ceil(totalCount / q.limit);
   return {
     page: q.page,
     limit: q.limit,
     totalCount,
-    totalPages: totalCount === 0 ? 0 : Math.ceil(totalCount / q.limit),
+    totalPages,
+    hasNextPage: totalPages > 0 && q.page < totalPages,
+    hasPrevPage: q.page > 1 && totalPages > 0,
   };
 }

@@ -6,6 +6,7 @@ import { ApiError } from "../utils/apiError";
 import { markOtpSent, OTP_COOLDOWN_SECONDS } from "../utils/otpCooldown";
 import { sendSuccess } from "../utils/response";
 import { ROLES } from "../utils/roles";
+import { toCustomerProfileDto } from "../utils/customerResponse";
 import { toPublicUser } from "../utils/user";
 
 type CustomerSignupBody = customerService.CustomerProfileInput & {
@@ -34,6 +35,8 @@ export async function signup(req: Request, res: Response) {
     reasonForBooking: body.reasonForBooking,
     businessName: body.businessName,
     mobileNumber: body.mobileNumber,
+    photoPath: body.photoPath?.trim() || undefined,
+    artPhotoPath: body.artPhotoPath?.trim() || undefined,
   });
 
   markOtpSent(email);
@@ -43,7 +46,7 @@ export async function signup(req: Request, res: Response) {
     {
       message: "Account created. Verify the OTP to activate it.",
       user: toPublicUser(created),
-      profile: customerProfile,
+      profile: toCustomerProfileDto(customerProfile),
       cooldownSeconds: OTP_COOLDOWN_SECONDS,
     },
     201,
