@@ -46,7 +46,7 @@ export function normalizeObjectKey(input: string): string {
 /** Absolute browser URL for an S3 object key (or pass-through for full http(s) URLs). */
 export function publicUrl(key: string): string {
   const raw = String(key || "").trim();
-  // Seed / external dummy media may store full URLs — return them unchanged.
+  // Absolute https URLs (external media) are returned unchanged.
   if (/^https?:\/\//i.test(raw)) return raw;
   const safe = normalizeObjectKey(raw);
   if (!safe) return "";
