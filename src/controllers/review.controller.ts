@@ -55,6 +55,29 @@ export async function createReview(req: Request, res: Response) {
   );
 }
 
+/** PATCH /bookings/:id/review — customer updates review within 15 days */
+export async function updateReview(req: Request, res: Response) {
+  const parsed = createSchema.safeParse(req.body);
+  if (!parsed.success) {
+    throw new ApiError(400, parsed.error.issues[0]?.message ?? "Invalid review payload");
+  }
+
+  const result = await reviewService.updateReview({
+    bookingId: String(req.params.id),
+    customerUserId: req.user!.id,
+    rating: parsed.data.rating,
+    body: parsed.data.body,
+    tags: parsed.data.tags,
+  });
+
+  sendSuccess(res, {
+    message: "Review updated.",
+    review: result.review,
+    avgRating: result.avgRating,
+    reviewCount: result.reviewCount,
+  });
+}
+
 /** GET /bookings/:id/review — customer or assigned artist */
 export async function getBookingReview(req: Request, res: Response) {
   const myArtist = await artistService.findProfileByUserId(req.user!.id);

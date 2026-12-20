@@ -206,13 +206,13 @@ export async function listProfiles(opts: {
   limit: number;
   offset: number;
   verificationStatus?: (typeof VERIFICATION_STATUS)[keyof typeof VERIFICATION_STATUS];
+  q?: string;
   discipline?: string;
   subcategory?: string;
   city?: string;
   state?: string;
   /** Narrow city/state match: all | current | base | preferred */
   tier?: LocationTier;
-  q?: string;
   minRate?: number;
   maxRate?: number;
   minRating?: number;

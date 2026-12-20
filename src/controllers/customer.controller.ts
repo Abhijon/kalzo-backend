@@ -32,7 +32,7 @@ export async function signup(req: Request, res: Response) {
     fullName: body.fullName,
     location: body.location,
     customerType: body.customerType,
-    reasonForBooking: body.reasonForBooking,
+    reasonForBooking: (body.reasonForBooking ?? "").trim(),
     businessName: body.businessName,
     mobileNumber: body.mobileNumber,
     photoPath: body.photoPath?.trim() || undefined,
