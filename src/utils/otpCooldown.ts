@@ -23,3 +23,15 @@ export function assertCanSendOtp(email: string) {
 export function markOtpSent(email: string) {
   lastSentAtByEmail.set(email, Date.now());
 }
+
+/**
+ * Signup path: never blocks with 429. If a code was sent recently, keep that code and
+ * return the time left so the frontend can show its resend timer; otherwise send a new one.
+ * Returns the seconds until the user may request another code.
+ */
+export function sendOtpRespectingCooldown(email: string): number {
+  const remaining = remainingCooldownSeconds(email);
+  if (remaining > 0) return remaining;
+  markOtpSent(email);
+  return OTP_COOLDOWN_SECONDS;
+}

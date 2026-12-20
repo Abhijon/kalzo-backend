@@ -8,7 +8,8 @@ import * as mediaService from "../services/media.service";
 import * as roleService from "../services/role.service";
 import { toFlatArtist, toPublicArtist, toPublicArtistDetail } from "../utils/artistResponse";
 import { ApiError } from "../utils/apiError";
-import { markOtpSent, OTP_COOLDOWN_SECONDS } from "../utils/otpCooldown";
+import { markOtpSent, OTP_COOLDOWN_SECONDS, sendOtpRespectingCooldown } from "../utils/otpCooldown";
+import { resolveSignupGate } from "../utils/signupGate";
 import { paginationMeta, parsePagination } from "../utils/pagination";
 import { sendSuccess } from "../utils/response";
 import { ROLES } from "../utils/roles";
@@ -211,11 +212,24 @@ export async function signup(req: Request, res: Response) {
   const email = body.email.trim().toLowerCase();
 
   const existing = await authService.findUserByEmail(email);
-  if (existing) {
-    throw new ApiError(
-      409,
-      "An account with this email already exists. Please log in, or use a different email to sign up.",
-    );
+  const gate = resolveSignupGate(existing, ROLES.ARTIST);
+
+  // Signed up before but never verified the OTP: refresh the mobile number and send the code again.
+  if (gate.mode === "resume") {
+    const { artistProfile, ...resumed } = await artistService.resumeArtistSignup(gate.userId, {
+      mobileNumber: body.mobileNumber,
+    });
+    const cooldownSeconds = sendOtpRespectingCooldown(email);
+
+    sendSuccess(res, {
+      message:
+        "You already started signing up with this email. Enter the OTP we sent to finish creating your account.",
+      resumed: true,
+      user: toPublicUser(resumed),
+      profile: artistProfile,
+      cooldownSeconds,
+    });
+    return;
   }
 
   const role = await roleService.findRoleByName(ROLES.ARTIST);
@@ -230,7 +244,8 @@ export async function signup(req: Request, res: Response) {
   sendSuccess(
     res,
     {
-      message: "Account created. Verify the OTP to activate it.",
+      message: "Account created. Enter the OTP to verify your email and activate your account.",
+      resumed: false,
       user: toPublicUser(created),
       profile: artistProfile,
       cooldownSeconds: OTP_COOLDOWN_SECONDS,

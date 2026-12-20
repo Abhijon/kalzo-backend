@@ -18,7 +18,11 @@ function isPrismaUniqueViolation(err: unknown): boolean {
 
 export function errorHandler(err: unknown, _req: Request, res: Response, _next: NextFunction) {
   if (err instanceof ApiError) {
-    res.status(err.statusCode).json({ success: false, message: err.message });
+    res.status(err.statusCode).json({
+      success: false,
+      message: err.message,
+      ...(err.code ? { code: err.code } : {}),
+    });
     return;
   }
 
@@ -45,6 +49,7 @@ export function errorHandler(err: unknown, _req: Request, res: Response, _next: 
         success: false,
         message:
           "An account with this email already exists. Please log in, or use a different email to sign up.",
+        code: "EMAIL_ALREADY_REGISTERED",
       });
       return;
     }

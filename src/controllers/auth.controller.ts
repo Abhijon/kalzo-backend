@@ -9,6 +9,7 @@ import { toFlatArtist } from "../utils/artistResponse";
 import { toCustomerProfileDto } from "../utils/customerResponse";
 import { assertCanSendOtp, markOtpSent, OTP_COOLDOWN_SECONDS } from "../utils/otpCooldown";
 import { sendSuccess } from "../utils/response";
+import { AUTH_ERROR_CODES } from "../utils/signupGate";
 import { toPublicUser } from "../utils/user";
 import { prisma } from "../lib/prisma";
 import { ROLES, type RoleName } from "../utils/roles";
@@ -36,16 +37,26 @@ function assertPortalRole(
   if (account === ROLES.ARTIST) {
     throw new ApiError(
       403,
-      "This email is not registered as an customer.",
+      "This email is registered as an artist. Please log in from the artist app.",
+      AUTH_ERROR_CODES.WRONG_PORTAL,
     );
   }
   if (account === ROLES.CUSTOMER) {
     throw new ApiError(
       403,
-      "This email is not registered as an artist.",
+      "This email is registered as a customer. Please log in from the customer app.",
+      AUTH_ERROR_CODES.WRONG_PORTAL,
     );
   }
-  throw new ApiError(403, "This account cannot log in here.");
+  throw new ApiError(403, "This account can't log in here.", AUTH_ERROR_CODES.WRONG_PORTAL);
+}
+
+function accountNotFound(): never {
+  throw new ApiError(
+    404,
+    "We couldn't find an account with this email. Please check it, or sign up to create one.",
+    AUTH_ERROR_CODES.ACCOUNT_NOT_FOUND,
+  );
 }
 
 /** Request an OTP for login. Email OTP comes later; for now the static OTP is used. */
@@ -53,9 +64,18 @@ export async function login(req: Request, res: Response) {
   const email = String(req.body.email).trim().toLowerCase();
 
   const found = await authService.findUserByEmail(email);
-  if (!found) throw new ApiError(404, "We couldn't find an account with this email");
+  if (!found) accountNotFound();
 
   assertPortalRole(found.role?.name, req.body.role);
+
+  // isActive = OTP verified. An unverified account must finish signup (signup resumes it).
+  if (!found.isActive) {
+    throw new ApiError(
+      403,
+      "You haven't finished signing up with this email yet. Please sign up again with the same email to get a new code and verify your account.",
+      AUTH_ERROR_CODES.SIGNUP_INCOMPLETE,
+    );
+  }
 
   assertCanSendOtp(email);
   markOtpSent(email);
@@ -67,12 +87,15 @@ export async function login(req: Request, res: Response) {
   });
 }
 
-/** Resend OTP after signup or login. Same static OTP for now; email delivery comes later. */
+/**
+ * Resend OTP after signup or login. Same static OTP for now; email delivery comes later.
+ * Works for unverified accounts too — this is the OTP screen's resend button after signup.
+ */
 export async function resendOtp(req: Request, res: Response) {
   const email = String(req.body.email).trim().toLowerCase();
 
   const found = await authService.findUserByEmail(email);
-  if (!found) throw new ApiError(404, "We couldn't find an account with this email");
+  if (!found) accountNotFound();
 
   assertPortalRole(found.role?.name, req.body.role);
 
@@ -263,14 +286,24 @@ export async function verifyOtp(req: Request, res: Response) {
   const { otp } = req.body as { otp: string };
 
   if (!env.STATIC_OTP_ENABLED) {
-    throw new ApiError(503, "OTP verification by email is not available yet");
+    throw new ApiError(503, "Verification codes are temporarily unavailable. Please try again later.");
   }
 
   const found = await authService.findUserByEmail(email);
-  if (!found || otp !== env.STATIC_OTP) throw new ApiError(400, "Invalid email or OTP");
+  if (!found) accountNotFound();
 
   // Security gate: refuse token if portal role does not match the account.
   assertPortalRole(found.role?.name, req.body.role);
+
+  if (otp !== env.STATIC_OTP) {
+    throw new ApiError(
+      400,
+      "That code is incorrect. Please check it and try again.",
+      AUTH_ERROR_CODES.INVALID_OTP,
+    );
+  }
+
+  // Unverified accounts are allowed here on purpose: this is the step that activates them.
 
   const user = toPublicUser(found.isActive ? found : await authService.activateUser(found.id));
   const token = signToken({ id: user.id, email: user.email, role: user.role });

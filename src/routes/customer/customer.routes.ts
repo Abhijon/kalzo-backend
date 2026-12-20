@@ -73,14 +73,24 @@ const customerSignupSchema = z.object({
  *             example:
  *               success: false
  *               message: Mobile number must be 10 digits
+ *       200:
+ *         description: |
+ *           Resumed — this email started a CUSTOMER signup but never verified the OTP.
+ *           Profile is refreshed with the submitted fields and `resumed: true` is returned;
+ *           go to the OTP screen. `cooldownSeconds` is the time left before resend is allowed.
  *       409:
- *         description: Email already exists — use login or a different email
+ *         description: |
+ *           `code` tells the frontend what happened:
+ *           - `EMAIL_ALREADY_REGISTERED` — verified customer account; send the user to login
+ *           - `EMAIL_REGISTERED_OTHER_ROLE` — verified artist account with this email
+ *           - `SIGNUP_PENDING_OTHER_ROLE` — unverified artist signup with this email
  *         content:
  *           application/json:
  *             schema: { $ref: '#/components/schemas/Error' }
  *             example:
  *               success: false
- *               message: An account with this email already exists. Please log in, or use a different email to sign up.
+ *               message: This email is already registered. Please log in instead.
+ *               code: EMAIL_ALREADY_REGISTERED
  */
 router.post("/customer-signup", validate(customerSignupSchema), customerController.signup);
 

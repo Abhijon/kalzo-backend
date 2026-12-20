@@ -99,6 +99,30 @@ export function createArtist(email: string, roleId: string, profile: ArtistProfi
   });
 }
 
+/**
+ * Resume an unverified signup: keep the existing profile row (draft data, media) and only
+ * refresh the mobile number from the new submission. Same shape as createArtist.
+ */
+export function resumeArtistSignup(userId: string, profile: ArtistProfileInput) {
+  return prisma.user.update({
+    where: { id: userId },
+    data: {
+      artistProfile: {
+        upsert: { create: profile, update: { mobileNumber: profile.mobileNumber } },
+      },
+    },
+    select: {
+      id: true,
+      email: true,
+      isActive: true,
+      createdAt: true,
+      updatedAt: true,
+      role: { select: { name: true } },
+      artistProfile: { select: artistProfileSelect },
+    },
+  });
+}
+
 export function findProfileByUserId(userId: string) {
   return prisma.artistProfile.findUnique({
     where: { userId },
