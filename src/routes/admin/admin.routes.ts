@@ -208,6 +208,21 @@ router.patch(
   adminController.rejectArtist,
 );
 
+/**
+ * @swagger
+ * /admin/bookings:
+ *   get:
+ *     tags: [Admin]
+ *     summary: List all bookings (paginated)
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - { in: query, name: page, schema: { type: integer, default: 1 } }
+ *       - { in: query, name: limit, schema: { type: integer, default: 10, maximum: 100 } }
+ *     responses:
+ *       200: { description: Bookings with pagination meta }
+ */
+router.get("/admin/bookings", ...adminOrArtist, adminController.listBookings);
+
 const bookingIdParam = z.object({
   id: z.uuid("Booking id must be a valid UUID"),
 });

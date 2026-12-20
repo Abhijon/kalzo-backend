@@ -24,6 +24,19 @@ export async function listArtists(req: Request, res: Response) {
   });
 }
 
+/** GET /admin/bookings?page=1&limit=100 */
+export async function listBookings(req: Request, res: Response) {
+  const q = parsePagination(req.query);
+  const { bookings, totalCount } = await bookingService.listAllBookings({
+    limit: q.limit,
+    offset: q.offset,
+  });
+  sendSuccess(res, {
+    bookings: bookings.map((b) => toBookingDto(b, "admin")),
+    pagination: paginationMeta(totalCount, q),
+  });
+}
+
 function artistId(req: Request): string {
   return String(req.params.id);
 }

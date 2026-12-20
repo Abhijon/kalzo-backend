@@ -409,7 +409,8 @@ export async function getAdminWalletStats() {
   const [earned, fee, pending, approved, paid] = await Promise.all([
     prisma.artistWalletEarning.aggregate({ _sum: { creditedInr: true, bookingAmountInr: true, platformFeeInr: true } }),
     prisma.booking.aggregate({
-      where: { paymentStatus: "paid" },
+      // Only paid, non-refunded bookings count toward handling fees collected.
+      where: { paymentStatus: "paid", refundStatus: { not: "refunded" } },
       _sum: { platformFeeInr: true },
     }),
     prisma.walletWithdrawRequest.aggregate({

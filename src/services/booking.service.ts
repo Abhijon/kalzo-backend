@@ -240,6 +240,20 @@ export async function listArtistBookings(
   return { bookings, totalCount };
 }
 
+/** Admin: every booking across all customers/artists (newest first). */
+export async function listAllBookings(opts: { limit: number; offset: number }) {
+  const [bookings, totalCount] = await Promise.all([
+    prisma.booking.findMany({
+      orderBy: { createdAt: "desc" },
+      skip: opts.offset,
+      take: opts.limit,
+      select: bookingSelect,
+    }),
+    prisma.booking.count(),
+  ]);
+  return { bookings, totalCount };
+}
+
 export function updateBookingStatus(id: string, status: BookingStatus) {
   return prisma.booking.update({
     where: { id },
