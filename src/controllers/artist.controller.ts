@@ -15,6 +15,7 @@ import { ROLES } from "../utils/roles";
 import { toPublicUser } from "../utils/user";
 import { assertKycCompleted } from "../utils/kyc";
 import { VERIFICATION_STATUS } from "../utils/verification";
+import { resolvePricingUnitForDiscipline } from "../utils/pricingUnit";
 
 type ArtistSignupBody = {
   email: string;
@@ -248,7 +249,7 @@ export async function getProfile(req: Request, res: Response) {
   sendSuccess(res, { profile: toFlatArtist(profile) });
 }
 
-/** GET /artists/verified — filters: discipline, city/state + tier, maxRate, date */
+/** GET /artists/verified — filters: q, discipline, city/state + tier, minRate, maxRate, minRating, sort, date */
 export async function listVerifiedArtists(req: Request, res: Response) {
   const q = parsePagination(req.query);
   const discipline = req.query.discipline ? String(req.query.discipline).trim() : undefined;
@@ -282,7 +283,14 @@ export async function listVerifiedArtists(req: Request, res: Response) {
     minRatingRaw <= 5
       ? minRatingRaw
       : undefined;
-  const sortRaw = String(req.query.sort ?? "").trim().toLowerCase();
+  const sortRaw = String(req.query.sort ?? "").trim();
+  const sortLower = sortRaw.toLowerCase();
+  const normalizedSort =
+    sortRaw === "priceLo"
+      ? "rate_asc"
+      : sortRaw === "priceHi"
+        ? "rate_desc"
+        : sortLower;
   const allowedSorts: readonly artistService.ArtistSortOption[] = [
     "latest",
     "rate_asc",
@@ -290,8 +298,8 @@ export async function listVerifiedArtists(req: Request, res: Response) {
     "rating_desc",
     "name_asc",
   ];
-  const sort = allowedSorts.includes(sortRaw as artistService.ArtistSortOption)
-    ? (sortRaw as artistService.ArtistSortOption)
+  const sort = allowedSorts.includes(normalizedSort as artistService.ArtistSortOption)
+    ? (normalizedSort as artistService.ArtistSortOption)
     : undefined;
   const anyDayRaw = String(req.query.anyDay ?? "")
     .trim()
@@ -316,12 +324,12 @@ export async function listVerifiedArtists(req: Request, res: Response) {
     limit: q.limit,
     offset: q.offset,
     verificationStatus: VERIFICATION_STATUS.VERIFIED,
+    q: queryText,
     discipline,
     subcategory,
     city,
     state,
     tier: tier ?? "all",
-    q: queryText,
     minRate,
     maxRate,
     minRating,
@@ -477,6 +485,7 @@ export async function saveProfile(req: Request, res: Response) {
 
   await artistService.updateProfileByUserId(userId, {
     ...data,
+    pricingUnit: resolvePricingUnitForDiscipline(data.discipline, data.pricingUnit),
     travelChargeInr: data.travelSetting === "excluding" ? data.travelChargeInr : 0,
     stayChargeInr: data.travelSetting === "excluding" ? data.stayChargeInr : 0,
     photoPath,
@@ -591,8 +600,17 @@ export async function updateProfile(req: Request, res: Response) {
   }
 
   const travelSetting = data.travelSetting ?? existing.travelSetting;
+  const effectiveDiscipline = data.discipline ?? existing.discipline;
+  const resolvedPricingUnit =
+    data.pricingUnit !== undefined || data.discipline !== undefined
+      ? resolvePricingUnitForDiscipline(
+          effectiveDiscipline,
+          data.pricingUnit ?? existing.pricingUnit,
+        )
+      : undefined;
   const updatePayload: artistService.ArtistProfileUpdate = {
     ...data,
+    ...(resolvedPricingUnit !== undefined ? { pricingUnit: resolvedPricingUnit } : {}),
     primaryReel: safePrimaryReel,
     travelChargeInr:
       travelSetting === "excluding"
