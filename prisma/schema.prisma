@@ -67,7 +67,7 @@ model CustomerProfile {
   fullName         String   @map("full_name")
   location         String
   customerType     String   @map("customer_type")
-  reasonForBooking String   @map("reason_for_booking")
+  reasonForBooking String   @default("") @map("reason_for_booking")
   businessName     String?  @map("business_name")
   mobileNumber     String   @map("mobile_number")
   photoPath        String?  @map("photo_path")
@@ -257,6 +257,7 @@ model Booking {
   artistProfileId String        @map("artist_profile_id") @db.Uuid
   artist          ArtistProfile @relation(fields: [artistProfileId], references: [id], onDelete: Cascade)
   eventDate       DateTime      @map("event_date") @db.Date
+  eventTime       String?       @map("event_time")
   address         String
   guests          String?
   note            String?
