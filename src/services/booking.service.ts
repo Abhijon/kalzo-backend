@@ -16,6 +16,7 @@ export const bookingSelect = {
   customerUserId: true,
   artistProfileId: true,
   eventDate: true,
+  eventTime: true,
   address: true,
   guests: true,
   note: true,
@@ -91,6 +92,7 @@ export type BookingCreateInput = {
   customerUserId: string;
   artistProfileId: string;
   eventDate: Date;
+  eventTime?: string | null;
   address: string;
   guests?: string | null;
   note?: string | null;
@@ -104,6 +106,7 @@ export function createBooking(data: BookingCreateInput) {
       customerUserId: data.customerUserId,
       artistProfileId: data.artistProfileId,
       eventDate: data.eventDate,
+      eventTime: data.eventTime ?? null,
       address: data.address,
       guests: data.guests ?? null,
       note: data.note ?? null,
@@ -152,6 +155,7 @@ export async function listCustomerBookings(
             { address: { contains: term, mode: "insensitive" } },
             { artist: { stageName: { contains: term, mode: "insensitive" } } },
             { artist: { baseCity: { contains: term, mode: "insensitive" } } },
+            { artist: { discipline: { contains: term, mode: "insensitive" } } },
           ],
         }
       : {}),

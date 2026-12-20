@@ -20,6 +20,9 @@ function toConversationDto(
 ) {
   const latest = c.messages[0] ?? null;
   const artistName = c.artistProfile.stageName?.trim() || "Artist";
+  const artistPhotoUrl = c.artistProfile.photoPath
+    ? mediaService.publicUrl(c.artistProfile.photoPath)
+    : null;
   const patronFullName = c.customer.customerProfile?.fullName?.trim() || "";
   const patronName = patronFullName.split(/\s+/).filter(Boolean)[0] || "Patron";
   const isArtistViewer = viewerUserId === c.artistUserId;
@@ -28,9 +31,12 @@ function toConversationDto(
     artist_id: c.artistProfileId,
     artist_profile_id: c.artistProfileId,
     artist_name: artistName,
+    artist_photo_url: artistPhotoUrl,
+    customer_photo_url: null as string | null,
     artist_owner_id: c.artistUserId,
     customer_user_id: c.customerUserId,
     participant_name: isArtistViewer ? patronName : artistName,
+    participant_photo_url: isArtistViewer ? null : artistPhotoUrl,
     latest_message:
       latest?.body ??
       (latest?.imagePath

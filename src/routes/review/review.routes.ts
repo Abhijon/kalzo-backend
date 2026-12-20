@@ -92,6 +92,21 @@ router.post(
 /**
  * @swagger
  * /bookings/{id}/review:
+ *   patch:
+ *     tags: [Reviews]
+ *     summary: Customer edits a review within 15 days of posting
+ *     security: [{ bearerAuth: [] }]
+ */
+router.patch(
+  "/bookings/:id/review",
+  ...customerOnly,
+  validateParams(uuidParam),
+  reviewController.updateReview,
+);
+
+/**
+ * @swagger
+ * /bookings/{id}/review:
  *   get:
  *     tags: [Reviews]
  *     summary: Get review for a booking (customer or artist)

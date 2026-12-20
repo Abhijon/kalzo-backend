@@ -42,6 +42,7 @@ export type FlatArtist = {
   artPhotoUrl: string | null;
   faceVideoUrl: string | null;
   reelUrls: string[];
+  primaryReelUrl: string | null;
   primaryReel: number;
   draftStep: number;
   verificationStatus: VerificationStatus;
@@ -112,6 +113,13 @@ type ProfileWithUser = {
 };
 
 export function toFlatArtist(row: ProfileWithUser): FlatArtist {
+  const reelUrls = (row.reels ?? [])
+    .map((key) => mediaUrl(key))
+    .filter((u): u is string => Boolean(u));
+  const safePrimaryIdx =
+    row.primaryReel >= 0 && row.primaryReel < reelUrls.length ? row.primaryReel : 0;
+  const primaryReelUrl = reelUrls[safePrimaryIdx] ?? reelUrls[0] ?? null;
+
   return {
     id: row.id,
     userId: row.userId,
@@ -143,7 +151,8 @@ export function toFlatArtist(row: ProfileWithUser): FlatArtist {
     photoUrl: mediaUrl(row.photoPath),
     artPhotoUrl: mediaUrl(row.artPhotoPath),
     faceVideoUrl: mediaUrl(row.faceVideoPath),
-    reelUrls: (row.reels ?? []).map((key) => mediaUrl(key)).filter((u): u is string => Boolean(u)),
+    reelUrls,
+    primaryReelUrl,
     primaryReel: row.primaryReel,
     draftStep: row.draftStep ?? 1,
     verificationStatus: row.verificationStatus,

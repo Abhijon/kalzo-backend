@@ -9,7 +9,7 @@ const customerSignupSchema = z.object({
   fullName: z.string().trim().min(1, "Full name is required"),
   location: z.string().trim().min(1, "Location is required"),
   customerType: z.string().trim().min(1, "Please select who you are"),
-  reasonForBooking: z.string().trim().min(1, "Reason for booking is required"),
+  reasonForBooking: z.string().trim().max(200).optional().default(""),
   businessName: z.string().trim().max(120).optional(),
   email: z.email(),
   mobileNumber: z.string().regex(/^\d{10}$/, "Mobile number must be 10 digits"),

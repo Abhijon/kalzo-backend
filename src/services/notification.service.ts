@@ -132,23 +132,75 @@ export async function notifyUser(input: NotifyInput) {
     const invalid: string[] = [];
     let sent = 0;
 
+    const collapseKey = input.bookingId
+      ? `kalzo-booking-${input.bookingId}`
+      : input.conversationId || input.data?.conversationId
+        ? `kalzo-chat-${input.conversationId || input.data?.conversationId}`
+        : input.ticketId || input.data?.ticketId
+          ? `kalzo-support-${input.ticketId || input.data?.ticketId}`
+          : undefined;
+
     await Promise.all(
       devices.map(async (d) => {
         try {
           console.log("[fcm] sending to", d.platform, `${d.token.slice(0, 12)}…`);
-          // Website only (desktop + Android/iOS Chrome). Always use webpush
-          // data messages — mobile Chrome was wrongly tagged android/ios before
-          // and got a native payload that never shows in the browser.
-          const messageId = await messaging.send({
-            token: d.token,
-            data,
-            webpush: {
-              fcmOptions: { link: absoluteLink },
-              headers: {
-                Urgency: "high",
-              },
-            },
-          });
+          const messageId =
+            d.platform === "ios"
+              ? await messaging.send({
+                  token: d.token,
+                  notification: {
+                    title: input.title,
+                    body: input.body,
+                  },
+                  data,
+                  apns: {
+                    headers: {
+                      "apns-priority": "10",
+                      ...(collapseKey ? { "apns-collapse-id": collapseKey } : {}),
+                    },
+                    payload: {
+                      aps: {
+                        alert: {
+                          title: input.title,
+                          body: input.body,
+                        },
+                        sound: "default",
+                        "mutable-content": 1,
+                        ...(collapseKey ? { "thread-id": collapseKey } : {}),
+                      },
+                    },
+                  },
+                })
+              : d.platform === "android"
+                ? await messaging.send({
+                    token: d.token,
+                    notification: {
+                      title: input.title,
+                      body: input.body,
+                    },
+                    data,
+                    android: {
+                      priority: "high",
+                      ...(collapseKey ? { collapseKey } : {}),
+                      notification: {
+                        channelId: "kalzo_notifications",
+                        sound: "default",
+                        clickAction: "FLUTTER_NOTIFICATION_CLICK",
+                        ...(collapseKey ? { tag: collapseKey } : {}),
+                      },
+                    },
+                  })
+                : await messaging.send({
+                    // Website only (desktop + Android/iOS Chrome) — webpush data payload
+                    token: d.token,
+                    data,
+                    webpush: {
+                      fcmOptions: { link: absoluteLink },
+                      headers: {
+                        Urgency: "high",
+                      },
+                    },
+                  });
           sent += 1;
           console.log("[fcm] SENT ok messageId=", messageId);
         } catch (err: unknown) {

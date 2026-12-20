@@ -50,6 +50,7 @@ export async function listBookingStatuses(_req: Request, res: Response) {
 export async function createBooking(req: Request, res: Response) {
   const artistProfileId = String(req.body.artistId ?? req.body.artistProfileId ?? "").trim();
   const eventDateStr = String(req.body.eventDate ?? req.body.date ?? "").trim();
+  const eventTime = req.body.eventTime != null ? String(req.body.eventTime).trim() || null : null;
   const address = String(req.body.address ?? "").trim();
   const guests = req.body.guests != null ? String(req.body.guests).trim() : null;
   const note = req.body.note != null ? String(req.body.note).trim() : null;
@@ -116,6 +117,7 @@ export async function createBooking(req: Request, res: Response) {
     customerUserId: req.user!.id,
     artistProfileId: artist.id,
     eventDate,
+    eventTime,
     address,
     guests,
     note,
@@ -732,12 +734,13 @@ export async function verifyReassignDifference(req: Request, res: Response) {
   });
 }
 
-/** POST /bookings/:id/instant-refund */
-export async function instantRefund(req: Request, res: Response) {
-  const booking = await bookingService.findBookingById(String(req.params.id));
-  if (!booking) throw new ApiError(404, "Booking not found");
-  assertPatronSelfServe(booking, req.user!.id);
+type BookingRecord = NonNullable<Awaited<ReturnType<typeof bookingService.findBookingById>>>;
 
+async function executeFullCancellationRefund(
+  booking: BookingRecord,
+  allowedStatuses: BookingStatusValue[],
+  noteReason: string,
+) {
   const amountInr = effectiveTotalPaidInr(booking);
   if (amountInr <= 0) {
     throw new ApiError(400, "No remaining balance to refund on this booking");
@@ -751,10 +754,9 @@ export async function instantRefund(req: Request, res: Response) {
     where: {
       id: booking.id,
       refundStatus: { in: [REFUND_STATUS.NONE, REFUND_STATUS.PARTIAL_REFUNDED, REFUND_STATUS.FAILED] },
-      status: { in: [BOOKING_STATUS.ARTIST_UNAVAILABLE, BOOKING_STATUS.REJECTED] },
+      status: { in: allowedStatuses },
     },
     data: {
-      // temporary marker via refundError until Razorpay returns
       refundError: "processing",
     },
   });
@@ -771,7 +773,7 @@ export async function instantRefund(req: Request, res: Response) {
         amountInr: suppAmount,
         notes: {
           bookingId: booking.id,
-          reason: "patron_instant_cancellation_supplementary",
+          reason: `${noteReason}_supplementary`,
         },
       });
       const baseRefundAmount = amountInr - suppAmount;
@@ -781,7 +783,7 @@ export async function instantRefund(req: Request, res: Response) {
           amountInr: baseRefundAmount,
           notes: {
             bookingId: booking.id,
-            reason: "patron_instant_cancellation",
+            reason: noteReason,
           },
         });
         refundId = refund.id;
@@ -794,7 +796,7 @@ export async function instantRefund(req: Request, res: Response) {
         amountInr,
         notes: {
           bookingId: booking.id,
-          reason: "patron_instant_cancellation",
+          reason: noteReason,
         },
       });
       refundId = refund.id;
@@ -829,6 +831,21 @@ export async function instantRefund(req: Request, res: Response) {
     supplementaryPaymentId: null,
     supplementaryAmountInr: 0,
   });
+
+  return { refundId, amountInr, updated };
+}
+
+/** POST /bookings/:id/instant-refund */
+export async function instantRefund(req: Request, res: Response) {
+  const booking = await bookingService.findBookingById(String(req.params.id));
+  if (!booking) throw new ApiError(404, "Booking not found");
+  assertPatronSelfServe(booking, req.user!.id);
+
+  const { refundId, amountInr, updated } = await executeFullCancellationRefund(
+    booking,
+    [BOOKING_STATUS.ARTIST_UNAVAILABLE, BOOKING_STATUS.REJECTED],
+    "patron_instant_cancellation",
+  );
 
   sendSuccess(res, {
     success: true,
