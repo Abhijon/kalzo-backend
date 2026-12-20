@@ -4,7 +4,7 @@ export type CustomerProfileInput = {
   fullName: string;
   location: string;
   customerType: string;
-  reasonForBooking: string;
+  reasonForBooking?: string;
   businessName?: string;
   mobileNumber: string;
   photoPath?: string;
