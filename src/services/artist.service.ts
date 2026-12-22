@@ -186,7 +186,7 @@ function stringArrayHasInsensitive(
   return { OR: variants.map((v) => ({ [field]: { has: v } })) };
 }
 
-function cityTierWhere(
+export function cityTierWhere(
   city: string,
   tier: LocationTier,
 ): Prisma.ArtistProfileWhereInput {
@@ -200,7 +200,7 @@ function cityTierWhere(
   return { OR: [base, current, preferred] };
 }
 
-function stateTierWhere(
+export function stateTierWhere(
   state: string,
   tier: LocationTier,
 ): Prisma.ArtistProfileWhereInput {

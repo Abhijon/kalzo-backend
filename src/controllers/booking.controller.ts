@@ -515,8 +515,64 @@ export async function getAlternatives(req: Request, res: Response) {
 
   const q = req.query.q != null ? String(req.query.q).trim() : undefined;
   const discipline = req.query.discipline != null ? String(req.query.discipline).trim() : undefined;
+  const city = req.query.city != null ? String(req.query.city).trim() || undefined : undefined;
+  const state = req.query.state != null ? String(req.query.state).trim() || undefined : undefined;
+  const tierRaw = req.query.tier;
+  const tier = artistService.parseLocationTier(tierRaw);
+  if (tierRaw != null && String(tierRaw).trim() !== "" && tier == null) {
+    throw new ApiError(
+      400,
+      "tier must be one of: all, current, base, preferred (aliases: visiting, pref)",
+    );
+  }
+  const minRateRaw = req.query.minRate != null ? Number(req.query.minRate) : undefined;
+  const minRate =
+    minRateRaw != null && Number.isFinite(minRateRaw) && minRateRaw >= 0
+      ? Math.floor(minRateRaw)
+      : undefined;
+  const maxRateRaw = req.query.maxRate != null ? Number(req.query.maxRate) : undefined;
+  const maxRate =
+    maxRateRaw != null && Number.isFinite(maxRateRaw) && maxRateRaw > 0
+      ? Math.floor(maxRateRaw)
+      : undefined;
+  const minRatingRaw = req.query.minRating != null ? Number(req.query.minRating) : undefined;
+  const minRating =
+    minRatingRaw != null &&
+    Number.isFinite(minRatingRaw) &&
+    minRatingRaw > 0 &&
+    minRatingRaw <= 5
+      ? minRatingRaw
+      : undefined;
+  const sortRaw = String(req.query.sort ?? "").trim();
+  const sortLower = sortRaw.toLowerCase();
+  const normalizedSort =
+    sortRaw === "priceLo"
+      ? "rate_asc"
+      : sortRaw === "priceHi"
+        ? "rate_desc"
+        : sortLower;
+  const allowedSorts: readonly artistService.ArtistSortOption[] = [
+    "latest",
+    "rate_asc",
+    "rate_desc",
+    "rating_desc",
+    "name_asc",
+  ];
+  const sort = allowedSorts.includes(normalizedSort as artistService.ArtistSortOption)
+    ? (normalizedSort as artistService.ArtistSortOption)
+    : undefined;
 
-  const result = await bookingService.findAlternativeArtists(booking.id, { q, discipline });
+  const result = await bookingService.findAlternativeArtists(booking.id, {
+    q,
+    discipline,
+    city,
+    state,
+    tier: tier ?? "all",
+    minRate,
+    maxRate,
+    minRating,
+    sort,
+  });
   if (!result) throw new ApiError(404, "Booking not found");
 
   sendSuccess(res, {
