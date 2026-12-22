@@ -16,7 +16,7 @@ uploads/
 # Firebase Admin service-account keys (never commit)
 *firebase-adminsdk*.json
 firebase-service-account.json
-
+report.md
 # logs
 logs
 *.log

@@ -15,6 +15,7 @@ import notificationRoutes from "./notification/notification.routes";
 import chatRoutes from "./chat/chat.routes";
 import walletRoutes from "./wallet/wallet.routes";
 import supportRoutes from "./support/support.routes";
+import assistantRoutes from "./assistant/assistant.routes";
 
 const router = Router();
 
@@ -34,5 +35,6 @@ router.use("/", kycRoutes);
 router.use("/", adminRoutes);
 router.use("/", mediaRoutes);
 router.use("/", supportRoutes);
+router.use("/", assistantRoutes);
 
 export default router;

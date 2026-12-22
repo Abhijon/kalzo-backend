@@ -84,6 +84,17 @@ const schema = z
       (value) => (value === "" ? undefined : value),
       z.string().url().optional(),
     ),
+    // OpenRouter — support assistant chatbot (optional until enabled)
+    OPENROUTER_API_KEY: z.preprocess(
+      (value) => (value === "" ? undefined : value),
+      z.string().min(1).optional(),
+    ),
+    // Model slug from openrouter.ai/models, e.g. a Qwen instruct model
+    OPENROUTER_MODEL: z.preprocess(
+      (value) => (value === "" ? undefined : value),
+      z.string().min(1).optional(),
+    ),
+    OPENROUTER_BASE_URL: z.string().url().default("https://openrouter.ai/api/v1"),
   })
   .refine((e) => !e.STATIC_OTP_ENABLED || e.STATIC_OTP, {
     message: "STATIC_OTP is required when STATIC_OTP_ENABLED=true",
@@ -97,7 +108,11 @@ const schema = z
       message: "RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET must both be set",
       path: ["RAZORPAY_KEY_SECRET"],
     },
-  );
+  )
+  .refine((e) => !e.OPENROUTER_API_KEY || e.OPENROUTER_MODEL, {
+    message: "OPENROUTER_MODEL is required when OPENROUTER_API_KEY is set",
+    path: ["OPENROUTER_MODEL"],
+  });
 
 const parsed = schema.safeParse(process.env);
 if (!parsed.success) {
