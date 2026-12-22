@@ -430,7 +430,7 @@ export async function applyLatePaymentDateLock(bookingId: string) {
   return findBookingById(bookingId);
 }
 
-function venueCityFromBooking(booking: {
+export function venueCityFromBooking(booking: {
   address: string;
   customer?: { customerProfile?: { location?: string | null } | null } | null;
   artist?: { baseCity?: string | null } | null;
@@ -467,22 +467,27 @@ export async function findAlternativeArtists(
   const city = venueCityFromBooking(booking);
   const weekday = weekdayFromDate(booking.eventDate);
   const originalDiscipline = (booking.artist.discipline || "").trim();
+  const originalSubcategory = (booking.artist.subcategory || "").trim();
 
   // Fetch all verified artists active on that weekday (excluding original artist) + full catalog
   const [candidates, catalogArtForms] = await Promise.all([
     prisma.artistProfile.findMany({
       where: {
         id: { not: booking.artistProfileId },
+        user: { deletedAt: null },
         verificationStatus: VERIFICATION_STATUS.VERIFIED,
         availabilityWeekdays: {
           some: { weekday, isActive: true },
         },
       },
+      orderBy: [{ avgRating: "desc" }, { reviewCount: "desc" }, { updatedAt: "desc" }],
       select: {
         id: true,
         stageName: true,
         discipline: true,
         subcategory: true,
+        avgRating: true,
+        reviewCount: true,
         photoPath: true,
         rateInr: true,
         pricingUnit: true,
@@ -493,7 +498,7 @@ export async function findAlternativeArtists(
         baseCity: true,
         user: { select: { id: true, email: true } },
       },
-      take: 60,
+      take: 120,
     }),
     prisma.artForm.findMany({
       orderBy: { sortOrder: "asc" },
@@ -513,11 +518,20 @@ export async function findAlternativeArtists(
           artist.discipline &&
           artist.discipline.toLowerCase() === originalDiscipline.toLowerCase(),
       );
+      const candidateSub = (artist.subcategory || "").trim();
+      const isSameGenre = Boolean(
+        isSameArt &&
+          originalSubcategory &&
+          candidateSub &&
+          candidateSub.toLowerCase() === originalSubcategory.toLowerCase(),
+      );
       rawAlternatives.push({
         artistProfileId: artist.id,
         stageName: artist.stageName,
         discipline: artist.discipline,
         subcategory: artist.subcategory,
+        avgRating: artist.avgRating ?? 0,
+        reviewCount: artist.reviewCount ?? 0,
         baseCity: artist.baseCity,
         photoPath: artist.photoPath,
         rateInr: quote.rate,
@@ -528,6 +542,7 @@ export async function findAlternativeArtists(
         priceDiffInr,
         priceTag,
         isSameArt,
+        isSameGenre,
       });
     } catch {
       // skip unpriced artists
@@ -548,17 +563,25 @@ export async function findAlternativeArtists(
   }
 
   const sameArtCount = rawAlternatives.filter((a) => a.isSameArt).length;
+  const sameGenreCount = rawAlternatives.filter((a) => a.isSameGenre).length;
   let fallbackToAll = false;
 
   // Filter by discipline if specified and not "all"
   const discFilter = (filters?.discipline || "").trim().toLowerCase();
   if (discFilter && discFilter !== "all") {
-    if (discFilter === "same_art") {
+    if (discFilter === "same_genre") {
+      if (sameGenreCount > 0) {
+        filtered = filtered.filter((a) => a.isSameGenre);
+      } else if (sameArtCount > 0) {
+        filtered = filtered.filter((a) => a.isSameArt);
+        fallbackToAll = true;
+      } else {
+        fallbackToAll = true;
+      }
+    } else if (discFilter === "same_art") {
       if (sameArtCount > 0) {
         filtered = filtered.filter((a) => a.isSameArt);
       } else {
-        // Fallback: no other artist of the exact same craft is available on this date,
-        // so we gracefully show all verified available artists rather than an empty list
         fallbackToAll = true;
       }
     } else {
@@ -566,10 +589,10 @@ export async function findAlternativeArtists(
     }
   }
 
-  // Sort: Same art preference first, then by totalRateInr ascending
+  // Sort: Same genre -> same craft -> price asc
   filtered.sort((a, b) => {
-    if (a.isSameArt && !b.isSameArt) return -1;
-    if (!a.isSameArt && b.isSameArt) return 1;
+    if (a.isSameGenre !== b.isSameGenre) return a.isSameGenre ? -1 : 1;
+    if (a.isSameArt !== b.isSameArt) return a.isSameArt ? -1 : 1;
     return a.totalRateInr - b.totalRateInr;
   });
 
@@ -582,7 +605,9 @@ export async function findAlternativeArtists(
     totalPaidInr: totalPaid,
     venueCity: city,
     originalDiscipline,
+    originalSubcategory,
     sameArtCount,
+    sameGenreCount,
     fallbackToAll,
     totalCount: rawAlternatives.length,
     availableDisciplines,

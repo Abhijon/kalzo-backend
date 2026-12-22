@@ -168,6 +168,45 @@ export async function creditAdvanceForBooking(bookingId: string) {
 }
 
 /**
+ * Reverse any previously credited wallet advance if an accepted booking is
+ * cancelled before arrival (clamped so balances never turn negative).
+ */
+export async function reverseAdvanceForBooking(bookingId: string) {
+  return prisma.$transaction(async (tx) => {
+    const earning = await tx.artistWalletEarning.findUnique({
+      where: { bookingId },
+      select: earningSelect,
+    });
+    if (!earning || earning.creditedInr <= 0 || earning.balanceCreditedAt) {
+      return null;
+    }
+
+    const clawback = earning.creditedInr;
+    const wallet = await ensureWallet(tx, earning.artistProfileId);
+    const nextAvail = Math.max(0, wallet.availableInr - clawback);
+    const nextEarned = Math.max(0, wallet.totalEarnedInr - clawback);
+
+    await tx.artistWallet.update({
+      where: { id: wallet.id },
+      data: {
+        availableInr: nextAvail,
+        totalEarnedInr: nextEarned,
+      },
+    });
+
+    await tx.artistWalletEarning.update({
+      where: { bookingId },
+      data: {
+        creditedInr: 0,
+        advanceCreditedAt: null,
+      },
+    });
+
+    return clawback;
+  });
+}
+
+/**
  * Credit remaining 75% when booking completes (closing OTP).
  * Updates the same earning row — never creates a second history entry.
  */
