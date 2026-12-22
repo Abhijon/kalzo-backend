@@ -2,6 +2,12 @@ import type { BookingStatus, Prisma } from "@prisma/client";
 import { prisma } from "../lib/prisma";
 import { newBookingCodes } from "../utils/bookingCodes";
 import {
+  cityTierWhere,
+  stateTierWhere,
+  type ArtistSortOption,
+  type LocationTier,
+} from "./artist.service";
+import {
   BOOKING_STATUS,
   DATE_LOCK_STATUSES,
   REFUND_STATUS,
@@ -445,6 +451,13 @@ export function venueCityFromBooking(booking: {
 export type AlternativeFilters = {
   q?: string;
   discipline?: string;
+  city?: string;
+  state?: string;
+  tier?: LocationTier;
+  minRate?: number;
+  maxRate?: number;
+  minRating?: number;
+  sort?: ArtistSortOption;
 };
 
 export async function findAlternativeArtists(
@@ -464,28 +477,52 @@ export async function findAlternativeArtists(
   ) {
     totalPaid = charge;
   }
-  const city = venueCityFromBooking(booking);
+  const venueCity = venueCityFromBooking(booking);
   const weekday = weekdayFromDate(booking.eventDate);
   const originalDiscipline = (booking.artist.discipline || "").trim();
   const originalSubcategory = (booking.artist.subcategory || "").trim();
+  const filterCity = filters?.city?.trim() || undefined;
+  const filterState = filters?.state?.trim() || undefined;
+  const filterTier: LocationTier = filters?.tier ?? "all";
 
-  // Fetch all verified artists active on that weekday (excluding original artist) + full catalog
+  const baseAnd: Prisma.ArtistProfileWhereInput[] = [
+    { id: { not: booking.artistProfileId } },
+    { user: { deletedAt: null } },
+    { verificationStatus: VERIFICATION_STATUS.VERIFIED },
+    {
+      availabilityWeekdays: {
+        some: { weekday, isActive: true },
+      },
+    },
+  ];
+  if (filterCity) {
+    baseAnd.push(cityTierWhere(filterCity, filterTier));
+  } else if (filterState) {
+    baseAnd.push(stateTierWhere(filterState, filterTier));
+  }
+  if (filters?.minRate != null || filters?.maxRate != null) {
+    baseAnd.push({
+      rateInr: {
+        ...(filters.minRate != null ? { gte: filters.minRate } : {}),
+        ...(filters.maxRate != null ? { lte: filters.maxRate } : {}),
+      },
+    });
+  }
+  if (filters?.minRating != null) {
+    baseAnd.push({ avgRating: { gte: filters.minRating } });
+  }
+
+  // Fetch open candidates matching Discovery filters + catalog art forms
   const [candidates, catalogArtForms] = await Promise.all([
     prisma.artistProfile.findMany({
-      where: {
-        id: { not: booking.artistProfileId },
-        user: { deletedAt: null },
-        verificationStatus: VERIFICATION_STATUS.VERIFIED,
-        availabilityWeekdays: {
-          some: { weekday, isActive: true },
-        },
-      },
+      where: { AND: baseAnd },
       orderBy: [{ avgRating: "desc" }, { reviewCount: "desc" }, { updatedAt: "desc" }],
       select: {
         id: true,
         stageName: true,
         discipline: true,
         subcategory: true,
+        bio: true,
         avgRating: true,
         reviewCount: true,
         photoPath: true,
@@ -496,6 +533,9 @@ export async function findAlternativeArtists(
         stayChargeInr: true,
         cityRates: true,
         baseCity: true,
+        currentCity: true,
+        preferredCities: true,
+        updatedAt: true,
         user: { select: { id: true, email: true } },
       },
       take: 120,
@@ -511,7 +551,7 @@ export async function findAlternativeArtists(
     const blocking = await countBlockingBookingsForDate(artist.id, booking.eventDate);
     if (blocking > 0) continue;
     try {
-      const quote = quoteArtistForVenue(artist, { city, quantity: 1 });
+      const quote = quoteArtistForVenue(artist, { city: venueCity, quantity: 1 });
       const { priceDiffInr, priceTag } = priceDiffTag(quote.totalRateInr, totalPaid);
       const isSameArt = Boolean(
         originalDiscipline &&
@@ -530,9 +570,13 @@ export async function findAlternativeArtists(
         stageName: artist.stageName,
         discipline: artist.discipline,
         subcategory: artist.subcategory,
+        bio: artist.bio,
         avgRating: artist.avgRating ?? 0,
         reviewCount: artist.reviewCount ?? 0,
         baseCity: artist.baseCity,
+        currentCity: artist.currentCity,
+        preferredCities: artist.preferredCities,
+        updatedAtMs: artist.updatedAt.getTime(),
         photoPath: artist.photoPath,
         rateInr: quote.rate,
         travelInr: quote.travel,
@@ -549,7 +593,7 @@ export async function findAlternativeArtists(
     }
   }
 
-  // Filter by search query q if provided
+  // Filter by search query q (matches Discovery fields)
   let filtered = rawAlternatives;
   const q = (filters?.q || "").trim().toLowerCase();
   if (q) {
@@ -557,8 +601,19 @@ export async function findAlternativeArtists(
       const name = (a.stageName || "").toLowerCase();
       const disc = (a.discipline || "").toLowerCase();
       const sub = (a.subcategory || "").toLowerCase();
+      const bio = (a.bio || "").toLowerCase();
       const bCity = (a.baseCity || "").toLowerCase();
-      return name.includes(q) || disc.includes(q) || sub.includes(q) || bCity.includes(q);
+      const cCity = (a.currentCity || "").toLowerCase();
+      const prefMatch = a.preferredCities.some((pc) => pc.toLowerCase().includes(q));
+      return (
+        name.includes(q) ||
+        disc.includes(q) ||
+        sub.includes(q) ||
+        bio.includes(q) ||
+        bCity.includes(q) ||
+        cCity.includes(q) ||
+        prefMatch
+      );
     });
   }
 
@@ -589,11 +644,29 @@ export async function findAlternativeArtists(
     }
   }
 
-  // Sort: Same genre -> same craft -> price asc
+  // Sort using Discovery options (`latest`, `rate_asc`, `rate_desc`, `rating_desc`, `name_asc`),
+  // or default Same genre -> same craft -> price asc when no explicit sort is chosen.
+  const sortOpt = filters?.sort;
   filtered.sort((a, b) => {
-    if (a.isSameGenre !== b.isSameGenre) return a.isSameGenre ? -1 : 1;
-    if (a.isSameArt !== b.isSameArt) return a.isSameArt ? -1 : 1;
-    return a.totalRateInr - b.totalRateInr;
+    switch (sortOpt) {
+      case "rate_asc":
+        return a.totalRateInr - b.totalRateInr;
+      case "rate_desc":
+        return b.totalRateInr - a.totalRateInr;
+      case "rating_desc":
+        if ((b.avgRating ?? 0) !== (a.avgRating ?? 0)) {
+          return (b.avgRating ?? 0) - (a.avgRating ?? 0);
+        }
+        return (b.reviewCount ?? 0) - (a.reviewCount ?? 0);
+      case "name_asc":
+        return (a.stageName || "").localeCompare(b.stageName || "");
+      case "latest":
+        return b.updatedAtMs - a.updatedAtMs;
+      default:
+        if (a.isSameGenre !== b.isSameGenre) return a.isSameGenre ? -1 : 1;
+        if (a.isSameArt !== b.isSameArt) return a.isSameArt ? -1 : 1;
+        return a.totalRateInr - b.totalRateInr;
+    }
   });
 
   const availableDisciplines = Array.from(
@@ -603,7 +676,7 @@ export async function findAlternativeArtists(
   return {
     booking,
     totalPaidInr: totalPaid,
-    venueCity: city,
+    venueCity,
     originalDiscipline,
     originalSubcategory,
     sameArtCount,
@@ -612,7 +685,7 @@ export async function findAlternativeArtists(
     totalCount: rawAlternatives.length,
     availableDisciplines,
     catalogDisciplines: catalogArtForms.map((af) => af.type),
-    alternatives: filtered,
+    alternatives: filtered.map(({ bio: _b, preferredCities: _p, updatedAtMs: _u, ...rest }) => rest),
   };
 }
 
