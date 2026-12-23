@@ -16,6 +16,7 @@ import chatRoutes from "./chat/chat.routes";
 import walletRoutes from "./wallet/wallet.routes";
 import supportRoutes from "./support/support.routes";
 import assistantRoutes from "./assistant/assistant.routes";
+import meetingRoutes from "./meeting/meeting.routes";
 
 const router = Router();
 
@@ -36,5 +37,6 @@ router.use("/", adminRoutes);
 router.use("/", mediaRoutes);
 router.use("/", supportRoutes);
 router.use("/", assistantRoutes);
+router.use("/", meetingRoutes);
 
 export default router;

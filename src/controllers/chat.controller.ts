@@ -1,6 +1,7 @@
 import type { Request, Response } from "express";
 import * as chatService from "../services/chat.service";
 import * as mediaService from "../services/media.service";
+import * as meetingService from "../services/meeting.service";
 import * as notificationService from "../services/notification.service";
 import {
   broadcastChatMessage,
@@ -17,6 +18,7 @@ import { ROLES } from "../utils/roles";
 function toConversationDto(
   c: Awaited<ReturnType<typeof chatService.openOrGetConversation>>,
   viewerUserId: string,
+  nextMeeting: string | null = null,
 ) {
   const latest = c.messages[0] ?? null;
   const artistName = c.artistProfile.stageName?.trim() || "Artist";
@@ -46,7 +48,7 @@ function toConversationDto(
         : null),
     last_message_at: c.lastMessageAt?.toISOString() ?? null,
     unread_count: Number((c as { unreadCount?: number }).unreadCount ?? 0),
-    next_meeting: null as string | null,
+    next_meeting: nextMeeting,
     status: "active",
     created_at: c.createdAt.toISOString(),
     updated_at: c.updatedAt.toISOString(),
@@ -157,8 +159,11 @@ export async function listConversations(req: Request, res: Response) {
     q: search,
     ...(hasPagination ? { limit: q.limit, offset: q.offset } : {}),
   });
+  const nextMeetings = await meetingService.nextMeetingByConversation(rows.map((c) => c.id));
   sendSuccess(res, {
-    conversations: rows.map((c) => toConversationDto(c, userId)),
+    conversations: rows.map((c) =>
+      toConversationDto(c, userId, nextMeetings.get(c.id) ?? null),
+    ),
     pagination: paginationMeta(totalCount, q),
   });
 }
@@ -170,8 +175,9 @@ export async function getConversation(req: Request, res: Response) {
   const conversation = await chatService.getConversationForParticipant(id, userId);
   if (!conversation) throw new ApiError(404, "Conversation not found");
 
+  const nextMeetings = await meetingService.nextMeetingByConversation([conversation.id]);
   sendSuccess(res, {
-    conversation: toConversationDto(conversation, userId),
+    conversation: toConversationDto(conversation, userId, nextMeetings.get(conversation.id) ?? null),
     userId,
   });
 }
@@ -235,13 +241,19 @@ export async function listMessages(req: Request, res: Response) {
     }),
   );
 
+  const [meetings, nextMeetings] = await Promise.all([
+    meetingService.listForConversation(id, userId),
+    meetingService.nextMeetingByConversation([id]),
+  ]);
+
   sendSuccess(res, {
     conversation: toConversationDto(
       { ...conversation, unreadCount } as Awaited<ReturnType<typeof chatService.openOrGetConversation>>,
       userId,
+      nextMeetings.get(id) ?? null,
     ),
     messages,
-    meetings: [] as unknown[],
+    meetings,
     userId,
     hasMore,
     nextCursor,

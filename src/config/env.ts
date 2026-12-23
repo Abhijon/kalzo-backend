@@ -95,6 +95,24 @@ const schema = z
       z.string().min(1).optional(),
     ),
     OPENROUTER_BASE_URL: z.string().url().default("https://openrouter.ai/api/v1"),
+    // Zoom Server-to-Server OAuth app — video calls (optional until enabled)
+    ZOOM_ACCOUNT_ID: z.preprocess(
+      (value) => (value === "" ? undefined : value),
+      z.string().min(1).optional(),
+    ),
+    ZOOM_CLIENT_ID: z.preprocess(
+      (value) => (value === "" ? undefined : value),
+      z.string().min(1).optional(),
+    ),
+    ZOOM_CLIENT_SECRET: z.preprocess(
+      (value) => (value === "" ? undefined : value),
+      z.string().min(1).optional(),
+    ),
+    // Event Subscriptions → Secret Token (verifies POST /webhooks/zoom)
+    ZOOM_WEBHOOK_SECRET: z.preprocess(
+      (value) => (value === "" ? undefined : value),
+      z.string().min(1).optional(),
+    ),
   })
   .refine((e) => !e.STATIC_OTP_ENABLED || e.STATIC_OTP, {
     message: "STATIC_OTP is required when STATIC_OTP_ENABLED=true",
@@ -112,7 +130,17 @@ const schema = z
   .refine((e) => !e.OPENROUTER_API_KEY || e.OPENROUTER_MODEL, {
     message: "OPENROUTER_MODEL is required when OPENROUTER_API_KEY is set",
     path: ["OPENROUTER_MODEL"],
-  });
+  })
+  .refine(
+    (e) => {
+      const set = [e.ZOOM_ACCOUNT_ID, e.ZOOM_CLIENT_ID, e.ZOOM_CLIENT_SECRET].filter(Boolean).length;
+      return set === 0 || set === 3;
+    },
+    {
+      message: "ZOOM_ACCOUNT_ID, ZOOM_CLIENT_ID and ZOOM_CLIENT_SECRET must all be set together",
+      path: ["ZOOM_CLIENT_SECRET"],
+    },
+  );
 
 const parsed = schema.safeParse(process.env);
 if (!parsed.success) {
