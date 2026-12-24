@@ -123,6 +123,7 @@ model ArtistProfile {
   // Media paths (S3 object keys later; local uploads for now)
   photoPath          String?            @map("photo_path")
   artPhotoPath       String?            @map("art_photo_path")
+  artPhotoFrame      Json?              @map("art_photo_frame")
   faceVideoPath      String?            @map("face_video_path")
   reels              String[]           @default([])
   primaryReel        Int                @default(0) @map("primary_reel")

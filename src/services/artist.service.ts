@@ -1,4 +1,4 @@
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import { prisma } from "../lib/prisma";
 import { VERIFICATION_STATUS } from "../utils/verification";
 
@@ -27,6 +27,7 @@ export type ArtistProfileUpdate = {
   cityRates?: Prisma.InputJsonValue;
   photoPath?: string | null;
   artPhotoPath?: string | null;
+  artPhotoFrame?: Prisma.InputJsonValue | Prisma.NullableJsonNullValueInput | null;
   faceVideoPath?: string | null;
   reels?: string[];
   primaryReel?: number;
@@ -61,6 +62,7 @@ export const artistProfileSelect = {
   cityRates: true,
   photoPath: true,
   artPhotoPath: true,
+  artPhotoFrame: true,
   faceVideoPath: true,
   reels: true,
   primaryReel: true,
@@ -363,9 +365,15 @@ export async function listProfiles(opts: {
 }
 
 export function updateProfileByUserId(userId: string, data: ArtistProfileUpdate) {
+  const { artPhotoFrame, ...rest } = data;
   return prisma.artistProfile.update({
     where: { userId },
-    data,
+    data: {
+      ...rest,
+      ...(artPhotoFrame !== undefined
+        ? { artPhotoFrame: artPhotoFrame === null ? Prisma.DbNull : artPhotoFrame }
+        : {}),
+    },
     select: artistProfileSelect,
   });
 }

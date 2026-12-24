@@ -35,6 +35,7 @@ export type FlatArtist = {
   /** S3 object key */
   photoPath: string | null;
   artPhotoPath: string | null;
+  artPhotoFrame: unknown | null;
   faceVideoPath: string | null;
   reels: string[];
   /** Public S3 URLs (for <img>/<video> src) */
@@ -88,6 +89,7 @@ type ProfileWithUser = {
   cityRates: unknown;
   photoPath: string | null;
   artPhotoPath: string | null;
+  artPhotoFrame?: unknown | null;
   faceVideoPath: string | null;
   reels: string[];
   primaryReel: number;
@@ -146,6 +148,7 @@ export function toFlatArtist(row: ProfileWithUser): FlatArtist {
     cityRates: row.cityRates,
     photoPath: row.photoPath,
     artPhotoPath: row.artPhotoPath,
+    artPhotoFrame: row.artPhotoFrame ?? null,
     faceVideoPath: row.faceVideoPath,
     reels: row.reels,
     photoUrl: mediaUrl(row.photoPath),
