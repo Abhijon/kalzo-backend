@@ -37,6 +37,13 @@ const cityRateSchema = z.object({
   stay_charge: z.number().int().min(0).max(500000).default(0),
 });
 
+const artPhotoFrameSchema = z.object({
+  x: z.coerce.number().min(0).max(1),
+  y: z.coerce.number().min(0).max(1),
+  w: z.coerce.number().gt(0).lte(1),
+  h: z.coerce.number().gt(0).lte(1),
+});
+
 /** Multipart fields arrive as strings; coerce numbers / JSON arrays here. */
 const profileFormSchema = z.object({
   stageName: z.string().trim().min(1).max(100),
@@ -64,6 +71,7 @@ const profileFormSchema = z.object({
   travelChargeInr: z.coerce.number().int().min(0).max(500000).default(0),
   stayChargeInr: z.coerce.number().int().min(0).max(500000).default(0),
   cityRates: z.record(z.string().max(100), cityRateSchema).default({}),
+  artPhotoFrame: artPhotoFrameSchema.nullable().optional(),
   primaryReel: z.coerce.number().int().min(0).max(3).default(0),
   bankAccountHolder: z.string().trim().min(2).max(100),
   bankName: z.string().trim().min(2).max(100),
@@ -122,6 +130,7 @@ const profileUpdateSchema = z.object({
     .optional(),
   photoPath: z.string().trim().nullable().optional(),
   artPhotoPath: z.string().trim().nullable().optional(),
+  artPhotoFrame: artPhotoFrameSchema.nullable().optional(),
   faceVideoPath: z.string().trim().nullable().optional(),
   reels: z.array(z.string().trim()).max(4).optional(),
   draftStep: z.coerce.number().int().min(1).max(6).optional(),
@@ -204,6 +213,26 @@ function parseCityRates(raw: unknown): Record<string, unknown> {
     return parsed as Record<string, unknown>;
   } catch {
     throw new ApiError(400, 'cityRates must be a JSON object e.g. {"Delhi":{"rate":25000,"travel":"not_needed"}}');
+  }
+}
+
+function parseArtPhotoFrame(raw: unknown): Record<string, unknown> | null | undefined {
+  if (raw === undefined) return undefined;
+  if (raw === null || raw === "") return null;
+  if (typeof raw === "object" && !Array.isArray(raw)) {
+    return raw as Record<string, unknown>;
+  }
+  const text = normalizeFormText(String(raw));
+  if (!text || text === "null") return null;
+  try {
+    const parsed = JSON.parse(text);
+    if (parsed === null) return null;
+    if (typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new Error("not object");
+    }
+    return parsed as Record<string, unknown>;
+  } catch {
+    throw new ApiError(400, "artPhotoFrame must be a valid {x, y, w, h} frame object");
   }
 }
 
@@ -432,6 +461,9 @@ export async function saveProfile(req: Request, res: Response) {
     preferredCities: parseStringList(req.body.preferredCities, "preferredCities"),
     preferredStates: parseStringList(req.body.preferredStates, "preferredStates", []),
     cityRates: parseCityRates(req.body.cityRates),
+    ...(req.body.artPhotoFrame !== undefined
+      ? { artPhotoFrame: parseArtPhotoFrame(req.body.artPhotoFrame) }
+      : {}),
   });
 
   if (!parsed.success) {
@@ -543,6 +575,9 @@ export async function updateProfile(req: Request, res: Response) {
   if ("cityRates" in req.body && req.body.cityRates !== undefined) {
     rawBody.cityRates = parseCityRates(req.body.cityRates);
   }
+  if ("artPhotoFrame" in req.body && req.body.artPhotoFrame !== undefined) {
+    rawBody.artPhotoFrame = parseArtPhotoFrame(req.body.artPhotoFrame);
+  }
   if ("reels" in req.body && req.body.reels !== undefined) {
     rawBody.reels = Array.isArray(req.body.reels)
       ? (req.body.reels as unknown[]).map((k) => String(k).trim()).filter(Boolean)
@@ -623,8 +658,16 @@ export async function updateProfile(req: Request, res: Response) {
           data.pricingUnit ?? existing.pricingUnit,
         )
       : undefined;
+  const { artPhotoFrame: parsedFrame, ...restData } = data;
+  const resolvedFrame =
+    data.artPhotoPath === null
+      ? null
+      : parsedFrame !== undefined
+        ? (parsedFrame as artistService.ArtistProfileUpdate["artPhotoFrame"])
+        : undefined;
   const updatePayload: artistService.ArtistProfileUpdate = {
-    ...data,
+    ...restData,
+    ...(resolvedFrame !== undefined ? { artPhotoFrame: resolvedFrame } : {}),
     ...(resolvedPricingUnit !== undefined ? { pricingUnit: resolvedPricingUnit } : {}),
     primaryReel: safePrimaryReel,
     travelChargeInr:
