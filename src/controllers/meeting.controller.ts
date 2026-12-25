@@ -1,5 +1,6 @@
 import type { Request, Response } from "express";
 import * as meetingService from "../services/meeting.service";
+import { refreshMeetingReminders } from "../services/meetingReminder.service";
 import { paginationMeta, parsePagination } from "../utils/pagination";
 import { sendSuccess } from "../utils/response";
 
@@ -37,6 +38,8 @@ export async function decideMeeting(req: Request, res: Response) {
     userId: req.user!.id,
     accept: Boolean(req.body.accept),
   });
+  // The newly confirmed call may be the next one due a reminder.
+  if (meeting.status === "scheduled") refreshMeetingReminders();
   sendSuccess(res, { meeting });
 }
 

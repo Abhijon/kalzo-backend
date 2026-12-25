@@ -20,6 +20,8 @@ export type NotifyInput = {
   conversationId?: string | null;
   ticketId?: string | null;
   data?: Record<string, string>;
+  /** Web push only: drop the message if the device stays offline longer than this. */
+  ttlSeconds?: number;
 };
 
 function frontendOrigin(): string {
@@ -198,6 +200,7 @@ export async function notifyUser(input: NotifyInput) {
                       fcmOptions: { link: absoluteLink },
                       headers: {
                         Urgency: "high",
+                        ...(input.ttlSeconds != null ? { TTL: String(input.ttlSeconds) } : {}),
                       },
                     },
                   });

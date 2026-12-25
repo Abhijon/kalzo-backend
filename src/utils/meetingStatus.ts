@@ -19,4 +19,4 @@ export const OPEN_MEETING_STATUSES: MeetingStatusValue[] = [
   MEETING_STATUS.SETUP_FAILED,
 ];
 
-export const MEETING_DURATIONS = [15, 30, 45, 60] as const;
+export const MEETING_DURATIONS = [5, 15, 30, 45, 60] as const;

@@ -12,7 +12,8 @@ const router = Router();
  *     description: |
  *       Raw JSON body required for signature verification (x-zm-signature, x-zm-request-timestamp).
  *       endpoint.url_validation returns the plainToken and encryptedToken Zoom expects.
- *       meeting.ended marks the Kalzo call as completed.
+ *       meeting.ended marks the Kalzo call as completed once its booked time is over;
+ *       before that the call stays confirmed so both people can rejoin.
  *     requestBody:
  *       required: true
  *       content:

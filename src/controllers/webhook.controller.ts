@@ -113,11 +113,13 @@ export async function zoomWebhook(req: Request, res: Response) {
       endTime: object.end_time ?? null,
     });
     if (zoomMeetingId) {
-      const updated = await meetingService.markEndedByZoomId(zoomMeetingId);
+      const outcome = await meetingService.markEndedByZoomId(zoomMeetingId);
       console.log(
-        updated
-          ? `[zoom-webhook] ✓ Kalzo call marked completed (${updated} row)`
-          : "[zoom-webhook] • no scheduled Kalzo call matched this Zoom meeting (already completed, cancelled, or not created by Kalzo)",
+        outcome === "completed"
+          ? "[zoom-webhook] ✓ Kalzo call marked completed"
+          : outcome === "kept_open"
+            ? "[zoom-webhook] • everyone left before the booked end — call stays confirmed so they can rejoin"
+            : "[zoom-webhook] • no scheduled Kalzo call matched this Zoom meeting (already completed, cancelled, or not created by Kalzo)",
       );
     } else {
       console.warn("[zoom-webhook] • meeting.ended had no meeting id");

@@ -18,6 +18,8 @@ const MAX_AHEAD_MS = 60 * 86_400_000;
 const MAX_PENDING_PER_CONVERSATION = 3;
 /** Longest call — used to find candidates that might overlap a new slot. */
 const MAX_DURATION_MS = 60 * 60_000;
+/** Both people get a push this long before a confirmed call. */
+export const REMINDER_LEAD_MS = 10 * 60_000;
 
 const meetingInclude = {
   conversation: {
@@ -194,15 +196,22 @@ function notify(input: {
   title: string;
   body: string;
   receiverIsArtist: boolean;
+  /** Where a tap goes; defaults to the chat. */
+  path?: string;
+  /** Own notification slot, so a later chat push doesn't replace it. */
+  tag?: string;
+  ttlSeconds?: number;
 }) {
-  const path = `/conversations/${input.conversationId}`;
+  const path = input.path ?? `/conversations/${input.conversationId}`;
   void notificationService.notifyUser({
     userId: input.userId,
     kind: "meeting",
     title: input.title,
     body: input.body,
     conversationId: input.conversationId,
+    ttlSeconds: input.ttlSeconds,
     data: {
+      ...(input.tag ? { tag: input.tag } : {}),
       audience: input.receiverIsArtist ? "artist" : "customer",
       conversationId: input.conversationId,
       url: path,
@@ -367,6 +376,9 @@ export async function decideMeeting(input: {
       passcode: zoom.passcode,
       setupError: null,
       decidedAt: new Date(),
+      // Accepted at the last minute: "Call confirmed" is reminder enough.
+      reminderSentAt:
+        meeting.eventAt.getTime() - Date.now() <= REMINDER_LEAD_MS ? new Date() : null,
     },
     include: meetingInclude,
   })) as MeetingRow;
@@ -488,12 +500,98 @@ export async function nextMeetingByConversation(conversationIds: string[]) {
   return result;
 }
 
-/** Zoom webhook: meeting.ended → completed. */
-/** Returns how many Kalzo calls were updated (0 or 1). */
-export async function markEndedByZoomId(zoomMeetingId: string): Promise<number> {
+/**
+ * Zoom webhook: meeting.ended fires whenever the last person leaves. Before the booked end
+ * that may just be a dropped connection, so the call stays confirmed and both can rejoin;
+ * completeFinishedMeetings closes it once the booked time is over.
+ */
+export async function markEndedByZoomId(
+  zoomMeetingId: string,
+): Promise<"completed" | "kept_open" | "not_found"> {
+  const meeting = await prisma.meeting.findUnique({
+    where: { zoomMeetingId },
+    select: { id: true, status: true, eventAt: true, durationMinutes: true },
+  });
+  if (!meeting || meeting.status !== MEETING_STATUS.SCHEDULED) return "not_found";
+  if (Date.now() < endMs(meeting)) return "kept_open";
+
   const result = await prisma.meeting.updateMany({
-    where: { zoomMeetingId, status: MEETING_STATUS.SCHEDULED },
+    where: { id: meeting.id, status: MEETING_STATUS.SCHEDULED },
     data: { status: MEETING_STATUS.COMPLETED },
   });
-  return result.count;
+  return result.count ? "completed" : "not_found";
+}
+
+// ─── Finished calls ─────────────────────────────────────────────────────────
+
+/** Save confirmed calls whose booked time is over as completed, with or without a Zoom event. */
+export async function completeFinishedMeetings(): Promise<number> {
+  return prisma.$executeRaw`
+    UPDATE "meetings"
+    SET "status" = 'completed', "updated_at" = now()
+    WHERE "status" = 'scheduled'
+      AND "event_at" + "duration_minutes" * interval '1 minute' <= now()`;
+}
+
+/** Booked end of the confirmed call that finishes first. */
+export async function nextMeetingEndAt(): Promise<Date | null> {
+  const rows = await prisma.$queryRaw<{ end_at: Date | null }[]>`
+    SELECT min("event_at" + "duration_minutes" * interval '1 minute') AS "end_at"
+    FROM "meetings"
+    WHERE "status" = 'scheduled'`;
+  return rows[0]?.end_at ?? null;
+}
+
+// ─── Reminders ──────────────────────────────────────────────────────────────
+
+/** Start time of the next confirmed call that still needs its reminder. */
+export async function nextReminderEventAt(): Promise<Date | null> {
+  const next = await prisma.meeting.findFirst({
+    where: {
+      status: MEETING_STATUS.SCHEDULED,
+      reminderSentAt: null,
+      eventAt: { gt: new Date() },
+    },
+    orderBy: { eventAt: "asc" },
+    select: { eventAt: true },
+  });
+  return next?.eventAt ?? null;
+}
+
+/** Push "starts in 10 minutes" to both people for every confirmed call that is due. */
+export async function sendDueReminders(): Promise<void> {
+  const now = Date.now();
+  const due = (await prisma.meeting.findMany({
+    where: {
+      status: MEETING_STATUS.SCHEDULED,
+      reminderSentAt: null,
+      eventAt: { gt: new Date(now), lte: new Date(now + REMINDER_LEAD_MS) },
+    },
+    include: meetingInclude,
+  })) as MeetingRow[];
+
+  for (const m of due) {
+    // Claim it first: a second server, or a cancel in between, must not cause a wrong push.
+    const claimed = await prisma.meeting.updateMany({
+      where: { id: m.id, status: MEETING_STATUS.SCHEDULED, reminderSentAt: null },
+      data: { reminderSentAt: new Date() },
+    });
+    if (!claimed.count) continue;
+
+    const minutes = Math.max(1, Math.round((m.eventAt.getTime() - Date.now()) / 60_000));
+    const c = m.conversation;
+    for (const userId of [c.customerUserId, c.artistUserId]) {
+      notify({
+        userId,
+        conversationId: m.conversationId,
+        receiverIsArtist: userId === c.artistUserId,
+        title: `Your call starts in ${minutes} ${minutes === 1 ? "minute" : "minutes"}`,
+        body: `Zoom call with ${otherName(c, userId)} at ${istLabel(m.eventAt)}. Tap to join.`,
+        path: `/conversations/${m.conversationId}?calls=1`,
+        tag: `kalzo-call-${m.id}`,
+        // "Starts in 10 minutes" is wrong if it arrives after the call has begun.
+        ttlSeconds: Math.max(0, Math.floor((m.eventAt.getTime() - Date.now()) / 1000)),
+      });
+    }
+  }
 }

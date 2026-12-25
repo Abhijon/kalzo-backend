@@ -496,6 +496,8 @@ model Meeting {
   joinUrl          String?       @map("join_url")
   passcode         String?
   setupError       String?       @map("setup_error")
+  /// When the "call starts soon" push was sent (or skipped), so it goes out only once.
+  reminderSentAt   DateTime?     @map("reminder_sent_at") @db.Timestamptz(6)
   decidedAt        DateTime?     @map("decided_at") @db.Timestamptz(6)
   createdAt        DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt        DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
