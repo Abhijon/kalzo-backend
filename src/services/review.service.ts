@@ -76,6 +76,9 @@ export function toReviewDto(row: {
   const tags = (row.tags ?? [])
     .map((t) => String(t || "").trim())
     .filter(Boolean);
+  const editWindowMs = 15 * 24 * 60 * 60 * 1000;
+  const editDeadline = new Date(row.createdAt.getTime() + editWindowMs);
+  const canEdit = Date.now() <= editDeadline.getTime();
 
   return {
     id: row.id,
@@ -86,6 +89,8 @@ export function toReviewDto(row: {
     tags,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
+    canEdit,
+    editDeadlineAt: editDeadline.toISOString(),
     // Shape used by Kalzo profile Reviews tab
     text: row.body,
     stars: "★".repeat(row.rating) + "☆".repeat(Math.max(0, 5 - row.rating)),
@@ -163,6 +168,45 @@ export async function createReview(input: {
     if (code === "P2002") throw new ApiError(409, "You already reviewed this booking");
     throw err;
   }
+}
+
+export async function updateReview(input: {
+  bookingId: string;
+  customerUserId: string;
+  rating: number;
+  body: string;
+  tags?: string[];
+}) {
+  const existing = await prisma.artistReview.findUnique({
+    where: { bookingId: input.bookingId },
+    select: {
+      id: true,
+      customerUserId: true,
+      artistProfileId: true,
+      createdAt: true,
+    },
+  });
+  if (!existing) throw new ApiError(404, "Review not found for this booking");
+  if (existing.customerUserId !== input.customerUserId) {
+    throw new ApiError(403, "You do not have access to edit this review");
+  }
+  const editWindowMs = 15 * 24 * 60 * 60 * 1000;
+  if (Date.now() - existing.createdAt.getTime() > editWindowMs) {
+    throw new ApiError(403, "Reviews can only be edited within 15 days of posting.");
+  }
+
+  const tags = normalizeReviewTags(input.tags);
+  const updated = await prisma.artistReview.update({
+    where: { id: existing.id },
+    data: {
+      rating: input.rating,
+      body: input.body,
+      tags,
+    },
+    select: reviewSelect,
+  });
+  const summary = await refreshArtistRating(existing.artistProfileId);
+  return { review: toReviewDto(updated), ...summary };
 }
 
 export async function getReviewForBooking(input: {

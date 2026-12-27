@@ -16,9 +16,30 @@ function isPrismaUniqueViolation(err: unknown): boolean {
   return prismaCode(err) === "P2002";
 }
 
+/** Columns / constraint names behind a unique violation (classic engine or driver adapter). */
+function uniqueViolationFields(err: unknown): string[] {
+  const meta = (err as { meta?: Record<string, unknown> }).meta ?? {};
+  const out: string[] = [];
+  const add = (v: unknown) => {
+    if (Array.isArray(v)) v.forEach((x) => typeof x === "string" && out.push(x));
+    else if (typeof v === "string") out.push(v);
+  };
+  add(meta.target);
+  const adapter = meta.driverAdapterError as
+    | { cause?: { constraint?: { fields?: unknown; index?: unknown } } }
+    | undefined;
+  add(adapter?.cause?.constraint?.fields);
+  add(adapter?.cause?.constraint?.index);
+  return out;
+}
+
 export function errorHandler(err: unknown, _req: Request, res: Response, _next: NextFunction) {
   if (err instanceof ApiError) {
-    res.status(err.statusCode).json({ success: false, message: err.message });
+    res.status(err.statusCode).json({
+      success: false,
+      message: err.message,
+      ...(err.code ? { code: err.code } : {}),
+    });
     return;
   }
 
@@ -36,18 +57,25 @@ export function errorHandler(err: unknown, _req: Request, res: Response, _next: 
     return;
   }
 
-  // Race: two signups with the same email can hit the unique index.
   if (isPrismaUniqueViolation(err)) {
-    const target = (err as { meta?: { target?: string[] | string } }).meta?.target;
-    const fields = Array.isArray(target) ? target : target ? [target] : [];
-    if (fields.includes("email") || fields.length === 0) {
+    // Race: two signups with the same email can hit the unique index. Only say "email"
+    // when the clash really is on email — any other duplicate gets a neutral 409.
+    if (uniqueViolationFields(err).some((f) => /email/i.test(f))) {
       res.status(409).json({
         success: false,
         message:
           "An account with this email already exists. Please log in, or use a different email to sign up.",
+        code: "EMAIL_ALREADY_REGISTERED",
       });
       return;
     }
+    console.warn("[unique-violation]", (err as { meta?: unknown }).meta);
+    res.status(409).json({
+      success: false,
+      message: "This already exists.",
+      code: "DUPLICATE",
+    });
+    return;
   }
 
   console.error(err);

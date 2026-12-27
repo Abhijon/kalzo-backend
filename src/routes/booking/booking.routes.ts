@@ -33,6 +33,7 @@ const createSchema = z
     artistProfileId: z.uuid().optional(),
     eventDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
     date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    eventTime: z.string().trim().min(1).max(32).optional(),
     address: z.string().trim().min(5).max(500),
     guests: z.string().trim().max(100).optional(),
     note: z.string().trim().max(2000).optional(),
@@ -115,6 +116,7 @@ router.get("/booking-statuses", bookingController.listBookingStatuses);
  *               artistProfileId: { type: string, format: uuid }
  *               eventDate: { type: string, format: date, example: "2026-11-24" }
  *               date: { type: string, format: date, description: Alias for eventDate }
+ *               eventTime: { type: string, example: "07:00 PM" }
  *               address: { type: string }
  *               guests: { type: string }
  *               note: { type: string }

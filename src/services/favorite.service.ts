@@ -35,18 +35,12 @@ export async function addFavorite(
     return { favorited: true };
   }
 
-  await prisma.customerFavorite.upsert({
-    where: {
-      userId_artistProfileId: {
-        userId,
-        artistProfileId,
-      },
-    },
-    update: {},
-    create: {
-      userId,
-      artistProfileId,
-    },
+  // INSERT … ON CONFLICT DO NOTHING: atomic, so double taps / retries / two tabs saving
+  // the same artist at once all succeed. (upsert is find-then-create and could race into
+  // a unique-constraint error.)
+  await prisma.customerFavorite.createMany({
+    data: [{ userId, artistProfileId }],
+    skipDuplicates: true,
   });
 
   return { favorited: true };

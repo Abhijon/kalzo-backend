@@ -8,6 +8,7 @@ type BookingRow = {
   customerUserId: string;
   artistProfileId: string;
   eventDate: Date;
+  eventTime?: string | null;
   address: string;
   guests: string | null;
   note: string | null;
@@ -113,6 +114,7 @@ export function toBookingDto(row: BookingRow, audience: BookingDtoAudience = "cu
     customerUserId: row.customerUserId,
     artistProfileId: row.artistProfileId,
     eventDate: formatDateOnly(row.eventDate),
+    eventTime: row.eventTime ?? null,
     weekday,
     day: weekdayName(weekday),
     address: row.address,
@@ -159,6 +161,10 @@ export function toBookingDto(row: BookingRow, audience: BookingDtoAudience = "cu
           body: row.review.body,
           tags: row.review.tags ?? [],
           createdAt: row.review.createdAt.toISOString(),
+          canEdit: Date.now() - row.review.createdAt.getTime() <= 15 * 24 * 60 * 60 * 1000,
+          editDeadlineAt: new Date(
+            row.review.createdAt.getTime() + 15 * 24 * 60 * 60 * 1000,
+          ).toISOString(),
         }
       : null,
     createdAt: row.createdAt,

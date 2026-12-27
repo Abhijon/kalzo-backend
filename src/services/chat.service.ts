@@ -6,6 +6,7 @@ const conversationInclude = {
       id: true,
       stageName: true,
       userId: true,
+      photoPath: true,
     },
   },
   customer: {
@@ -57,6 +58,7 @@ export async function findVerifiedArtistProfile(artistProfileId: string) {
       id: true,
       userId: true,
       stageName: true,
+      photoPath: true,
     },
   });
 }
@@ -237,8 +239,8 @@ export async function listMessages(input: {
         select: { createdAt: true },
       })
     : null;
-
   const term = input.q?.trim();
+
   const rows = await prisma.chatMessage.findMany({
     where: {
       conversationId: input.conversationId,

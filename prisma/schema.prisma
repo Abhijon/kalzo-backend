@@ -33,6 +33,7 @@ model User {
   sentMessages          ChatMessage[]  @relation("MessageSender")
   supportTickets              SupportTicket[]
   supportTicketActivities     SupportTicketActivity[] @relation("SupportTicketActivityActor")
+  requestedMeetings           Meeting[]               @relation("MeetingRequestedBy")
   createdAt       DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt       DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -67,7 +68,7 @@ model CustomerProfile {
   fullName         String   @map("full_name")
   location         String
   customerType     String   @map("customer_type")
-  reasonForBooking String   @map("reason_for_booking")
+  reasonForBooking String   @default("") @map("reason_for_booking")
   businessName     String?  @map("business_name")
   mobileNumber     String   @map("mobile_number")
   photoPath        String?  @map("photo_path")
@@ -122,6 +123,7 @@ model ArtistProfile {
   // Media paths (S3 object keys later; local uploads for now)
   photoPath          String?            @map("photo_path")
   artPhotoPath       String?            @map("art_photo_path")
+  artPhotoFrame      Json?              @map("art_photo_frame")
   faceVideoPath      String?            @map("face_video_path")
   reels              String[]           @default([])
   primaryReel        Int                @default(0) @map("primary_reel")
@@ -257,6 +259,7 @@ model Booking {
   artistProfileId String        @map("artist_profile_id") @db.Uuid
   artist          ArtistProfile @relation(fields: [artistProfileId], references: [id], onDelete: Cascade)
   eventDate       DateTime      @map("event_date") @db.Date
+  eventTime       String?       @map("event_time")
   address         String
   guests          String?
   note            String?
@@ -439,6 +442,7 @@ model Conversation {
   customerLastSeenAt DateTime?  @map("customer_last_seen_at") @db.Timestamptz(6)
   artistLastSeenAt   DateTime?  @map("artist_last_seen_at") @db.Timestamptz(6)
   messages        ChatMessage[]
+  meetings        Meeting[]
   createdAt       DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt       DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -464,6 +468,43 @@ model ChatMessage {
   @@index([conversationId, createdAt])
   @@index([senderUserId])
   @@map("chat_messages")
+}
+
+enum MeetingStatus {
+  pending
+  scheduled
+  declined
+  cancelled
+  completed
+  setup_failed
+}
+
+/// Zoom video call inside a conversation. Kalzo's Zoom account hosts it; both people join as guests.
+/// One participant requests, the other accepts (Zoom meeting is created then) or declines.
+model Meeting {
+  id               String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  conversationId   String        @map("conversation_id") @db.Uuid
+  conversation     Conversation  @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  requestedById    String        @map("requested_by_id") @db.Uuid
+  requestedBy      User          @relation("MeetingRequestedBy", fields: [requestedById], references: [id], onDelete: Cascade)
+  eventAt          DateTime      @map("event_at") @db.Timestamptz(6)
+  durationMinutes  Int           @map("duration_minutes")
+  status           MeetingStatus @default(pending)
+  recordingConsent Boolean       @default(false) @map("recording_consent")
+  /// Zoom meeting id (numeric, stored as text). Never expose start_url — it grants host control.
+  zoomMeetingId    String?       @unique @map("zoom_meeting_id")
+  joinUrl          String?       @map("join_url")
+  passcode         String?
+  setupError       String?       @map("setup_error")
+  /// When the "call starts soon" push was sent (or skipped), so it goes out only once.
+  reminderSentAt   DateTime?     @map("reminder_sent_at") @db.Timestamptz(6)
+  decidedAt        DateTime?     @map("decided_at") @db.Timestamptz(6)
+  createdAt        DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@index([conversationId, eventAt])
+  @@index([status, eventAt])
+  @@map("meetings")
 }
 
 enum SupportTicketStatus {

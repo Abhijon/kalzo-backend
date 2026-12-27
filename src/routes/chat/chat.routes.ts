@@ -4,6 +4,7 @@ import * as chatController from "../../controllers/chat.controller";
 import { authenticate, authorize } from "../../middleware/common.middleware";
 import { ROLES } from "../../utils/roles";
 import { validate } from "../../utils/validate";
+import { hasPhoneNumber } from "../../utils/phoneFilter";
 
 const router = Router();
 const authed = [authenticate] as const;
@@ -17,7 +18,14 @@ const openBodySchema = z.object({
   (v) => Boolean(v.artistId || v.artist || v.artistProfileId),
   { message: "artistId is required" },
 );
-
+// Blocking phone number in chats
+const sendMessageSchema = z.looseObject({
+  body: z
+    .string()
+    .max(2000)
+    .refine((text) => !hasPhoneNumber(text), "Sharing phone numbers is not allowed")
+    .optional(), // media-only messages have no body
+}); 
 /**
  * @swagger
  * /conversations:
@@ -319,6 +327,7 @@ router.post(
 router.post(
   "/conversations/:id/messages",
   ...authed,
+  validate(sendMessageSchema),
   chatController.sendMessage,
 );
 

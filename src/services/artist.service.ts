@@ -1,4 +1,4 @@
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import { prisma } from "../lib/prisma";
 import { VERIFICATION_STATUS } from "../utils/verification";
 
@@ -27,6 +27,7 @@ export type ArtistProfileUpdate = {
   cityRates?: Prisma.InputJsonValue;
   photoPath?: string | null;
   artPhotoPath?: string | null;
+  artPhotoFrame?: Prisma.InputJsonValue | Prisma.NullableJsonNullValueInput | null;
   faceVideoPath?: string | null;
   reels?: string[];
   primaryReel?: number;
@@ -61,6 +62,7 @@ export const artistProfileSelect = {
   cityRates: true,
   photoPath: true,
   artPhotoPath: true,
+  artPhotoFrame: true,
   faceVideoPath: true,
   reels: true,
   primaryReel: true,
@@ -87,6 +89,30 @@ export const artistProfileSelect = {
 export function createArtist(email: string, roleId: string, profile: ArtistProfileInput) {
   return prisma.user.create({
     data: { email, roleId, artistProfile: { create: profile } },
+    select: {
+      id: true,
+      email: true,
+      isActive: true,
+      createdAt: true,
+      updatedAt: true,
+      role: { select: { name: true } },
+      artistProfile: { select: artistProfileSelect },
+    },
+  });
+}
+
+/**
+ * Resume an unverified signup: keep the existing profile row (draft data, media) and only
+ * refresh the mobile number from the new submission. Same shape as createArtist.
+ */
+export function resumeArtistSignup(userId: string, profile: ArtistProfileInput) {
+  return prisma.user.update({
+    where: { id: userId },
+    data: {
+      artistProfile: {
+        upsert: { create: profile, update: { mobileNumber: profile.mobileNumber } },
+      },
+    },
     select: {
       id: true,
       email: true,
@@ -162,7 +188,7 @@ function stringArrayHasInsensitive(
   return { OR: variants.map((v) => ({ [field]: { has: v } })) };
 }
 
-function cityTierWhere(
+export function cityTierWhere(
   city: string,
   tier: LocationTier,
 ): Prisma.ArtistProfileWhereInput {
@@ -176,7 +202,7 @@ function cityTierWhere(
   return { OR: [base, current, preferred] };
 }
 
-function stateTierWhere(
+export function stateTierWhere(
   state: string,
   tier: LocationTier,
 ): Prisma.ArtistProfileWhereInput {
@@ -206,13 +232,13 @@ export async function listProfiles(opts: {
   limit: number;
   offset: number;
   verificationStatus?: (typeof VERIFICATION_STATUS)[keyof typeof VERIFICATION_STATUS];
+  q?: string;
   discipline?: string;
   subcategory?: string;
   city?: string;
   state?: string;
   /** Narrow city/state match: all | current | base | preferred */
   tier?: LocationTier;
-  q?: string;
   minRate?: number;
   maxRate?: number;
   minRating?: number;
@@ -339,9 +365,15 @@ export async function listProfiles(opts: {
 }
 
 export function updateProfileByUserId(userId: string, data: ArtistProfileUpdate) {
+  const { artPhotoFrame, ...rest } = data;
   return prisma.artistProfile.update({
     where: { userId },
-    data,
+    data: {
+      ...rest,
+      ...(artPhotoFrame !== undefined
+        ? { artPhotoFrame: artPhotoFrame === null ? Prisma.DbNull : artPhotoFrame }
+        : {}),
+    },
     select: artistProfileSelect,
   });
 }
