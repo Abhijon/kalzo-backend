@@ -175,13 +175,33 @@ export async function executeInstantRazorpayRefund(input: {
     })) as { id: string };
     return { id: String(refund.id) };
   } catch (err: unknown) {
-    const message =
+    const rzpErr =
       err && typeof err === "object" && "error" in err
-        ? String((err as { error?: { description?: string } }).error?.description ?? err)
-        : err instanceof Error
-          ? err.message
-          : "Razorpay refund failed";
-    throw new ApiError(502, message);
+        ? (err as {
+            error?: {
+              code?: string;
+              description?: string;
+              reason?: string;
+              field?: string;
+            };
+          }).error
+        : undefined;
+    const rawDesc = String(
+      rzpErr?.description ?? (err instanceof Error ? err.message : "Razorpay refund failed"),
+    ).trim();
+    console.error("[razorpay] refund error", {
+      paymentId: input.razorpayPaymentId,
+      amountInr: input.amountInr,
+      code: rzpErr?.code,
+      description: rawDesc,
+      reason: rzpErr?.reason,
+      field: rzpErr?.field,
+    });
+    const isInvalidRequest = rawDesc.toLowerCase() === "invalid request sent";
+    const friendlyMessage = isInvalidRequest
+      ? `Razorpay could not complete this ₹${input.amountInr.toLocaleString("en-IN")} refund right now (test/merchant balance limit or settlement state). Your payment remains safe — you can switch to another artist or contact Support.`
+      : rawDesc || "Razorpay refund failed";
+    throw new ApiError(502, friendlyMessage);
   }
 }
 

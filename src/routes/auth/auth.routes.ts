@@ -63,12 +63,15 @@ const verifyOtpSchema = z.object({
  *             schema: { $ref: '#/components/schemas/Error' }
  *             example: { success: false, message: role must be CUSTOMER or ARTIST }
  *       403:
- *         description: Email belongs to the other portal role
+ *         description: |
+ *           - `code: WRONG_PORTAL` — email belongs to the other portal role
+ *           - `code: SIGNUP_INCOMPLETE` — signup was never OTP-verified; send the user to signup
+ *             with the same email (signup resumes the account and resends the code)
  *         content:
  *           application/json:
  *             schema: { $ref: '#/components/schemas/Error' }
  *       404:
- *         description: No account for this email
+ *         description: "No account for this email (`code: ACCOUNT_NOT_FOUND`)"
  *         content:
  *           application/json:
  *             schema: { $ref: '#/components/schemas/Error' }

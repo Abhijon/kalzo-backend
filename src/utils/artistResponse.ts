@@ -35,6 +35,7 @@ export type FlatArtist = {
   /** S3 object key */
   photoPath: string | null;
   artPhotoPath: string | null;
+  artPhotoFrame: unknown | null;
   faceVideoPath: string | null;
   reels: string[];
   /** Public S3 URLs (for <img>/<video> src) */
@@ -42,6 +43,7 @@ export type FlatArtist = {
   artPhotoUrl: string | null;
   faceVideoUrl: string | null;
   reelUrls: string[];
+  primaryReelUrl: string | null;
   primaryReel: number;
   draftStep: number;
   verificationStatus: VerificationStatus;
@@ -87,6 +89,7 @@ type ProfileWithUser = {
   cityRates: unknown;
   photoPath: string | null;
   artPhotoPath: string | null;
+  artPhotoFrame?: unknown | null;
   faceVideoPath: string | null;
   reels: string[];
   primaryReel: number;
@@ -112,6 +115,13 @@ type ProfileWithUser = {
 };
 
 export function toFlatArtist(row: ProfileWithUser): FlatArtist {
+  const reelUrls = (row.reels ?? [])
+    .map((key) => mediaUrl(key))
+    .filter((u): u is string => Boolean(u));
+  const safePrimaryIdx =
+    row.primaryReel >= 0 && row.primaryReel < reelUrls.length ? row.primaryReel : 0;
+  const primaryReelUrl = reelUrls[safePrimaryIdx] ?? reelUrls[0] ?? null;
+
   return {
     id: row.id,
     userId: row.userId,
@@ -138,12 +148,14 @@ export function toFlatArtist(row: ProfileWithUser): FlatArtist {
     cityRates: row.cityRates,
     photoPath: row.photoPath,
     artPhotoPath: row.artPhotoPath,
+    artPhotoFrame: row.artPhotoFrame ?? null,
     faceVideoPath: row.faceVideoPath,
     reels: row.reels,
     photoUrl: mediaUrl(row.photoPath),
     artPhotoUrl: mediaUrl(row.artPhotoPath),
     faceVideoUrl: mediaUrl(row.faceVideoPath),
-    reelUrls: (row.reels ?? []).map((key) => mediaUrl(key)).filter((u): u is string => Boolean(u)),
+    reelUrls,
+    primaryReelUrl,
     primaryReel: row.primaryReel,
     draftStep: row.draftStep ?? 1,
     verificationStatus: row.verificationStatus,

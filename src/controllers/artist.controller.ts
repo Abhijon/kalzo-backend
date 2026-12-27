@@ -8,13 +8,15 @@ import * as mediaService from "../services/media.service";
 import * as roleService from "../services/role.service";
 import { toFlatArtist, toPublicArtist, toPublicArtistDetail } from "../utils/artistResponse";
 import { ApiError } from "../utils/apiError";
-import { markOtpSent, OTP_COOLDOWN_SECONDS } from "../utils/otpCooldown";
+import { markOtpSent, OTP_COOLDOWN_SECONDS, sendOtpRespectingCooldown } from "../utils/otpCooldown";
+import { resolveSignupGate } from "../utils/signupGate";
 import { paginationMeta, parsePagination } from "../utils/pagination";
 import { sendSuccess } from "../utils/response";
 import { ROLES } from "../utils/roles";
 import { toPublicUser } from "../utils/user";
 import { assertKycCompleted } from "../utils/kyc";
 import { VERIFICATION_STATUS } from "../utils/verification";
+import { resolvePricingUnitForDiscipline } from "../utils/pricingUnit";
 
 type ArtistSignupBody = {
   email: string;
@@ -33,6 +35,13 @@ const cityRateSchema = z.object({
   travel: z.enum(["included", "separate", "not_needed"]),
   travel_charge: z.number().int().min(0).max(500000).default(0),
   stay_charge: z.number().int().min(0).max(500000).default(0),
+});
+
+const artPhotoFrameSchema = z.object({
+  x: z.coerce.number().min(0).max(1),
+  y: z.coerce.number().min(0).max(1),
+  w: z.coerce.number().gt(0).lte(1),
+  h: z.coerce.number().gt(0).lte(1),
 });
 
 /** Multipart fields arrive as strings; coerce numbers / JSON arrays here. */
@@ -62,6 +71,7 @@ const profileFormSchema = z.object({
   travelChargeInr: z.coerce.number().int().min(0).max(500000).default(0),
   stayChargeInr: z.coerce.number().int().min(0).max(500000).default(0),
   cityRates: z.record(z.string().max(100), cityRateSchema).default({}),
+  artPhotoFrame: artPhotoFrameSchema.nullable().optional(),
   primaryReel: z.coerce.number().int().min(0).max(3).default(0),
   bankAccountHolder: z.string().trim().min(2).max(100),
   bankName: z.string().trim().min(2).max(100),
@@ -120,6 +130,7 @@ const profileUpdateSchema = z.object({
     .optional(),
   photoPath: z.string().trim().nullable().optional(),
   artPhotoPath: z.string().trim().nullable().optional(),
+  artPhotoFrame: artPhotoFrameSchema.nullable().optional(),
   faceVideoPath: z.string().trim().nullable().optional(),
   reels: z.array(z.string().trim()).max(4).optional(),
   draftStep: z.coerce.number().int().min(1).max(6).optional(),
@@ -205,16 +216,49 @@ function parseCityRates(raw: unknown): Record<string, unknown> {
   }
 }
 
+function parseArtPhotoFrame(raw: unknown): Record<string, unknown> | null | undefined {
+  if (raw === undefined) return undefined;
+  if (raw === null || raw === "") return null;
+  if (typeof raw === "object" && !Array.isArray(raw)) {
+    return raw as Record<string, unknown>;
+  }
+  const text = normalizeFormText(String(raw));
+  if (!text || text === "null") return null;
+  try {
+    const parsed = JSON.parse(text);
+    if (parsed === null) return null;
+    if (typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new Error("not object");
+    }
+    return parsed as Record<string, unknown>;
+  } catch {
+    throw new ApiError(400, "artPhotoFrame must be a valid {x, y, w, h} frame object");
+  }
+}
+
 export async function signup(req: Request, res: Response) {
   const body = req.body as ArtistSignupBody;
   const email = body.email.trim().toLowerCase();
 
   const existing = await authService.findUserByEmail(email);
-  if (existing) {
-    throw new ApiError(
-      409,
-      "An account with this email already exists. Please log in, or use a different email to sign up.",
-    );
+  const gate = resolveSignupGate(existing, ROLES.ARTIST);
+
+  // Signed up before but never verified the OTP: refresh the mobile number and send the code again.
+  if (gate.mode === "resume") {
+    const { artistProfile, ...resumed } = await artistService.resumeArtistSignup(gate.userId, {
+      mobileNumber: body.mobileNumber,
+    });
+    const cooldownSeconds = sendOtpRespectingCooldown(email);
+
+    sendSuccess(res, {
+      message:
+        "You already started signing up with this email. Enter the OTP we sent to finish creating your account.",
+      resumed: true,
+      user: toPublicUser(resumed),
+      profile: artistProfile,
+      cooldownSeconds,
+    });
+    return;
   }
 
   const role = await roleService.findRoleByName(ROLES.ARTIST);
@@ -229,7 +273,8 @@ export async function signup(req: Request, res: Response) {
   sendSuccess(
     res,
     {
-      message: "Account created. Verify the OTP to activate it.",
+      message: "Account created. Enter the OTP to verify your email and activate your account.",
+      resumed: false,
       user: toPublicUser(created),
       profile: artistProfile,
       cooldownSeconds: OTP_COOLDOWN_SECONDS,
@@ -248,7 +293,7 @@ export async function getProfile(req: Request, res: Response) {
   sendSuccess(res, { profile: toFlatArtist(profile) });
 }
 
-/** GET /artists/verified — filters: discipline, city/state + tier, maxRate, date */
+/** GET /artists/verified — filters: q, discipline, city/state + tier, minRate, maxRate, minRating, sort, date */
 export async function listVerifiedArtists(req: Request, res: Response) {
   const q = parsePagination(req.query);
   const discipline = req.query.discipline ? String(req.query.discipline).trim() : undefined;
@@ -282,7 +327,14 @@ export async function listVerifiedArtists(req: Request, res: Response) {
     minRatingRaw <= 5
       ? minRatingRaw
       : undefined;
-  const sortRaw = String(req.query.sort ?? "").trim().toLowerCase();
+  const sortRaw = String(req.query.sort ?? "").trim();
+  const sortLower = sortRaw.toLowerCase();
+  const normalizedSort =
+    sortRaw === "priceLo"
+      ? "rate_asc"
+      : sortRaw === "priceHi"
+        ? "rate_desc"
+        : sortLower;
   const allowedSorts: readonly artistService.ArtistSortOption[] = [
     "latest",
     "rate_asc",
@@ -290,8 +342,8 @@ export async function listVerifiedArtists(req: Request, res: Response) {
     "rating_desc",
     "name_asc",
   ];
-  const sort = allowedSorts.includes(sortRaw as artistService.ArtistSortOption)
-    ? (sortRaw as artistService.ArtistSortOption)
+  const sort = allowedSorts.includes(normalizedSort as artistService.ArtistSortOption)
+    ? (normalizedSort as artistService.ArtistSortOption)
     : undefined;
   const anyDayRaw = String(req.query.anyDay ?? "")
     .trim()
@@ -316,12 +368,12 @@ export async function listVerifiedArtists(req: Request, res: Response) {
     limit: q.limit,
     offset: q.offset,
     verificationStatus: VERIFICATION_STATUS.VERIFIED,
+    q: queryText,
     discipline,
     subcategory,
     city,
     state,
     tier: tier ?? "all",
-    q: queryText,
     minRate,
     maxRate,
     minRating,
@@ -409,6 +461,9 @@ export async function saveProfile(req: Request, res: Response) {
     preferredCities: parseStringList(req.body.preferredCities, "preferredCities"),
     preferredStates: parseStringList(req.body.preferredStates, "preferredStates", []),
     cityRates: parseCityRates(req.body.cityRates),
+    ...(req.body.artPhotoFrame !== undefined
+      ? { artPhotoFrame: parseArtPhotoFrame(req.body.artPhotoFrame) }
+      : {}),
   });
 
   if (!parsed.success) {
@@ -477,6 +532,7 @@ export async function saveProfile(req: Request, res: Response) {
 
   await artistService.updateProfileByUserId(userId, {
     ...data,
+    pricingUnit: resolvePricingUnitForDiscipline(data.discipline, data.pricingUnit),
     travelChargeInr: data.travelSetting === "excluding" ? data.travelChargeInr : 0,
     stayChargeInr: data.travelSetting === "excluding" ? data.stayChargeInr : 0,
     photoPath,
@@ -518,6 +574,9 @@ export async function updateProfile(req: Request, res: Response) {
   }
   if ("cityRates" in req.body && req.body.cityRates !== undefined) {
     rawBody.cityRates = parseCityRates(req.body.cityRates);
+  }
+  if ("artPhotoFrame" in req.body && req.body.artPhotoFrame !== undefined) {
+    rawBody.artPhotoFrame = parseArtPhotoFrame(req.body.artPhotoFrame);
   }
   if ("reels" in req.body && req.body.reels !== undefined) {
     rawBody.reels = Array.isArray(req.body.reels)
@@ -591,8 +650,25 @@ export async function updateProfile(req: Request, res: Response) {
   }
 
   const travelSetting = data.travelSetting ?? existing.travelSetting;
+  const effectiveDiscipline = data.discipline ?? existing.discipline;
+  const resolvedPricingUnit =
+    data.pricingUnit !== undefined || data.discipline !== undefined
+      ? resolvePricingUnitForDiscipline(
+          effectiveDiscipline,
+          data.pricingUnit ?? existing.pricingUnit,
+        )
+      : undefined;
+  const { artPhotoFrame: parsedFrame, ...restData } = data;
+  const resolvedFrame =
+    data.artPhotoPath === null
+      ? null
+      : parsedFrame !== undefined
+        ? (parsedFrame as artistService.ArtistProfileUpdate["artPhotoFrame"])
+        : undefined;
   const updatePayload: artistService.ArtistProfileUpdate = {
-    ...data,
+    ...restData,
+    ...(resolvedFrame !== undefined ? { artPhotoFrame: resolvedFrame } : {}),
+    ...(resolvedPricingUnit !== undefined ? { pricingUnit: resolvedPricingUnit } : {}),
     primaryReel: safePrimaryReel,
     travelChargeInr:
       travelSetting === "excluding"

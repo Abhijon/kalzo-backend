@@ -10,5 +10,6 @@
   { "type": "Special acts", "subtypes": ["Fire act", "Puppetry", "Acrobatics"] },
   { "type": "Mehendi artists", "subtypes": ["Bridal mehendi", "Arabic mehendi"] },
   { "type": "Anchors", "subtypes": ["Wedding anchor", "Corporate host"] },
-  { "type": "Artists", "subtypes": ["Live painter", "Caricaturist", "Sketch artist"] }
+  { "type": "Artists", "subtypes": ["Live painter", "Caricaturist", "Sketch artist"] },
+  { "type": "Caterers", "subtypes": ["Wedding catering", "Live food counters", "Regional & festive cuisine", "Cocktail & canapés"] }
 ]

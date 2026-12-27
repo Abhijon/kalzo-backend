@@ -105,3 +105,29 @@ export async function notifyCustomerBookingStatus(input: {
 
   console.log("[notify] notifyCustomerBookingStatus result", result);
 }
+
+/** Notify an artist when a pre-arrival accepted booking is cancelled by the patron. */
+export async function notifyArtistBookingCancelled(input: {
+  artistProfileId: string;
+  bookingId: string;
+  eventDate: Date;
+}) {
+  const artist = await prisma.artistProfile.findUnique({
+    where: { id: input.artistProfileId },
+    select: { userId: true },
+  });
+  if (!artist?.userId) return;
+
+  const date = formatDateOnly(input.eventDate);
+  await notificationService.notifyUser({
+    userId: artist.userId,
+    kind: "booking",
+    title: "Booking cancelled by patron",
+    body: `The patron cancelled the booking for ${date}. This calendar date is now open again.`,
+    bookingId: input.bookingId,
+    data: {
+      status: "cancelled",
+      audience: "artist",
+    },
+  });
+}

@@ -1,0 +1,53 @@
+# Put this file in the repo at .github/workflows/deploy-staging.yml (on the dev branch).
+#
+# Repository secrets to create (GitHub repo -> Settings -> Secrets and variables -> Actions):
+#   STAGING_HOST         the server IP or domain, for example 130.210.28.223
+#   STAGING_USER         ubuntu
+#   STAGING_SSH_KEY      the PRIVATE key of a dedicated deploy key (paste it only into GitHub)
+#   STAGING_KNOWN_HOSTS  output of:  ssh-keyscan -t ed25519 <server-ip>
+name: Deploy staging
+
+on:
+  push:
+    branches: [dev]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-staging
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Typecheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+
+  deploy:
+    name: Deploy to staging server
+    needs: check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy over SSH
+        env:
+          SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+          SSH_HOST: ${{ secrets.STAGING_HOST }}
+          SSH_USER: ${{ secrets.STAGING_USER }}
+          KNOWN_HOSTS: ${{ secrets.STAGING_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          # The server runs `kalzo-deploy dev` for this key whatever command is sent.
+          ssh -i ~/.ssh/deploy_key \
+              -o IdentitiesOnly=yes \
+              -o BatchMode=yes \
+              -o StrictHostKeyChecking=yes \
+              "$SSH_USER@$SSH_HOST" deploy

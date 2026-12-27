@@ -68,8 +68,17 @@ const artistOnly = [authenticate, authorize(ROLES.ARTIST)] as const;
  *         content:
  *           application/json:
  *             schema: { $ref: '#/components/schemas/Error' }
+ *       200:
+ *         description: |
+ *           Resumed — this email started an ARTIST signup but never verified the OTP.
+ *           Mobile number is refreshed and `resumed: true` is returned; go to the OTP screen.
+ *           `cooldownSeconds` is the time left before resend is allowed.
  *       409:
- *         description: Email already exists — use login or a different email
+ *         description: |
+ *           `code` tells the frontend what happened:
+ *           - `EMAIL_ALREADY_REGISTERED` — verified artist account; send the user to login
+ *           - `EMAIL_REGISTERED_OTHER_ROLE` — verified customer account with this email
+ *           - `SIGNUP_PENDING_OTHER_ROLE` — unverified customer signup with this email
  *         content:
  *           application/json:
  *             schema: { $ref: '#/components/schemas/Error' }
