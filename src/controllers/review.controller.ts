@@ -1,6 +1,7 @@
 import type { Request, Response } from "express";
 import { z } from "zod";
 import * as artistService from "../services/artist.service";
+import * as bookingNotify from "../services/bookingNotify.service";
 import * as reviewService from "../services/review.service";
 import { ApiError } from "../utils/apiError";
 import { paginationMeta, parsePagination } from "../utils/pagination";
@@ -35,12 +36,19 @@ export async function createReview(req: Request, res: Response) {
     throw new ApiError(400, parsed.error.issues[0]?.message ?? "Invalid review payload");
   }
 
+  const bookingId = String(req.params.id);
   const result = await reviewService.createReview({
-    bookingId: String(req.params.id),
+    bookingId,
     customerUserId: req.user!.id,
     rating: parsed.data.rating,
     body: parsed.data.body,
     tags: parsed.data.tags,
+  });
+
+  void bookingNotify.notifyArtistBookingRated({
+    bookingId,
+    rating: parsed.data.rating,
+    isUpdate: false,
   });
 
   sendSuccess(
@@ -62,12 +70,19 @@ export async function updateReview(req: Request, res: Response) {
     throw new ApiError(400, parsed.error.issues[0]?.message ?? "Invalid review payload");
   }
 
+  const bookingId = String(req.params.id);
   const result = await reviewService.updateReview({
-    bookingId: String(req.params.id),
+    bookingId,
     customerUserId: req.user!.id,
     rating: parsed.data.rating,
     body: parsed.data.body,
     tags: parsed.data.tags,
+  });
+
+  void bookingNotify.notifyArtistBookingRated({
+    bookingId,
+    rating: parsed.data.rating,
+    isUpdate: true,
   });
 
   sendSuccess(res, {

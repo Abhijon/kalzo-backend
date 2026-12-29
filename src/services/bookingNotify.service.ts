@@ -14,6 +14,7 @@ export async function notifyArtistBookingPaid(bookingId: string) {
     where: { id: bookingId },
     select: {
       id: true,
+      status: true,
       eventDate: true,
       amountInr: true,
       paymentStatus: true,
@@ -32,6 +33,10 @@ export async function notifyArtistBookingPaid(bookingId: string) {
   }
   if (!booking.artist?.userId) {
     console.warn("[notify] booking has no artist.userId", bookingId);
+    return;
+  }
+  if (booking.status !== "pending") {
+    console.log("[notify] skipping paid invitation push because status=", booking.status);
     return;
   }
 
@@ -106,11 +111,12 @@ export async function notifyCustomerBookingStatus(input: {
   console.log("[notify] notifyCustomerBookingStatus result", result);
 }
 
-/** Notify an artist when a pre-arrival accepted booking is cancelled by the patron. */
+/** Notify an artist when a paid booking is cancelled or reassigned by the patron. */
 export async function notifyArtistBookingCancelled(input: {
   artistProfileId: string;
   bookingId: string;
   eventDate: Date;
+  reassigned?: boolean;
 }) {
   const artist = await prisma.artistProfile.findUnique({
     where: { id: input.artistProfileId },
@@ -122,11 +128,48 @@ export async function notifyArtistBookingCancelled(input: {
   await notificationService.notifyUser({
     userId: artist.userId,
     kind: "booking",
-    title: "Booking cancelled by patron",
-    body: `The patron cancelled the booking for ${date}. This calendar date is now open again.`,
+    title: input.reassigned ? "Booking invitation withdrawn" : "Booking cancelled by patron",
+    body: input.reassigned
+      ? `The patron switched their ${date} booking to another artist.`
+      : `The patron cancelled the booking for ${date}. This calendar date is now open again.`,
     bookingId: input.bookingId,
     data: {
       status: "cancelled",
+      audience: "artist",
+    },
+  });
+}
+
+/** Notify an artist when a patron submits or updates a review on a completed booking. */
+export async function notifyArtistBookingRated(input: {
+  bookingId: string;
+  rating: number;
+  isUpdate?: boolean;
+}) {
+  const booking = await prisma.booking.findUnique({
+    where: { id: input.bookingId },
+    select: {
+      id: true,
+      eventDate: true,
+      artist: { select: { userId: true } },
+      customer: {
+        select: { customerProfile: { select: { fullName: true } } },
+      },
+    },
+  });
+  if (!booking?.artist?.userId) return;
+
+  const patron =
+    booking.customer.customerProfile?.fullName?.trim() || "A patron";
+  const date = formatDateOnly(booking.eventDate);
+  await notificationService.notifyUser({
+    userId: booking.artist.userId,
+    kind: "rating",
+    title: input.isUpdate ? "Patron updated a review" : "New patron review",
+    body: `${patron} rated your ${date} performance ${input.rating}★.`,
+    bookingId: booking.id,
+    data: {
+      rating: String(input.rating),
       audience: "artist",
     },
   });
