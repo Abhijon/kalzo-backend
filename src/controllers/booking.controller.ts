@@ -721,6 +721,12 @@ export async function reassignBooking(req: Request, res: Response) {
       supplementaryAmountInr: refundOutcome.remainingSuppAmountInr,
     });
 
+    void bookingNotify.notifyArtistBookingCancelled({
+      artistProfileId: booking.artistProfileId,
+      bookingId: updated.id,
+      eventDate: updated.eventDate,
+      reassigned: true,
+    });
     void bookingNotify.notifyArtistBookingPaid(updated.id);
 
     sendSuccess(res, {
@@ -748,6 +754,12 @@ export async function reassignBooking(req: Request, res: Response) {
     refundError: null,
   });
 
+  void bookingNotify.notifyArtistBookingCancelled({
+    artistProfileId: booking.artistProfileId,
+    bookingId: updated.id,
+    eventDate: updated.eventDate,
+    reassigned: true,
+  });
   void bookingNotify.notifyArtistBookingPaid(updated.id);
 
   sendSuccess(res, {
@@ -873,6 +885,12 @@ export async function verifyReassignDifference(req: Request, res: Response) {
     refundError: null,
   });
 
+  void bookingNotify.notifyArtistBookingCancelled({
+    artistProfileId: booking.artistProfileId,
+    bookingId: updated.id,
+    eventDate: updated.eventDate,
+    reassigned: true,
+  });
   void bookingNotify.notifyArtistBookingPaid(updated.id);
 
   sendSuccess(res, {
@@ -969,6 +987,14 @@ export async function instantRefund(req: Request, res: Response) {
     "patron_instant_cancellation",
   );
 
+  if (booking.status === BOOKING_STATUS.PENDING) {
+    void bookingNotify.notifyArtistBookingCancelled({
+      artistProfileId: booking.artistProfileId,
+      bookingId: booking.id,
+      eventDate: booking.eventDate,
+    });
+  }
+
   sendSuccess(res, {
     success: true,
     refundId,
@@ -1023,6 +1049,11 @@ export async function cancelBooking(req: Request, res: Response) {
       } catch (walletErr) {
         console.error("[wallet] reverse advance failed", booking.id, walletErr);
       }
+    }
+    if (
+      booking.status === BOOKING_STATUS.ACCEPTED ||
+      booking.status === BOOKING_STATUS.PENDING
+    ) {
       void bookingNotify.notifyArtistBookingCancelled({
         artistProfileId: booking.artistProfileId,
         bookingId: booking.id,
